@@ -1,12 +1,14 @@
 import { supabase } from "@/integrations/supabase/client";
 import { inr } from "@/lib/sfa";
 
+export type AdminDetailTarget = "/admin-csa/$id" | "/admin-distributor/$id" | "/admin-retailer/$id";
+
 export type AdminReportRow = {
   key: string;
   label: string;
   sub: string;
   value: string;
-  link?: { id: string };
+  link?: { to: AdminDetailTarget; id: string };
   city?: string | null | undefined;
   area?: string | null | undefined;
   pincode?: string | null | undefined;
@@ -135,7 +137,7 @@ export function buildAdminReports(data: AdminPanel): Record<string, AdminReport>
       columns: ["CSA", "City / Contact", "State"],
       rows: data.csas.map((c) => ({
         key: c.id,
-        link: { id: c.id },
+        link: { to: "/admin-csa/$id", id: c.id },
         label: c.name,
         sub: `${c.city ?? "—"}${c.phone ? ` • ${c.phone}` : ""}${c.email ? ` • ${c.email}` : ""}`,
         value: c.state ?? "—",
@@ -148,6 +150,7 @@ export function buildAdminReports(data: AdminPanel): Record<string, AdminReport>
       columns: ["Distributor", "City / Contact", "Outstanding"],
       rows: data.distributors.map((d) => ({
         key: d.id,
+        link: { to: "/admin-distributor/$id", id: d.id },
         label: d.name,
         sub: `${d.city ?? "—"}, ${d.state ?? "—"}${d.phone ? ` • ${d.phone}` : ""}${d.email ? ` • ${d.email}` : ""}`,
         value: inr(d.outstanding),
@@ -161,6 +164,7 @@ export function buildAdminReports(data: AdminPanel): Record<string, AdminReport>
       rows: (data.retailers as any[]).map((r: any) => {
         return {
           key: r.id,
+          link: { to: "/admin-retailer/$id", id: r.id },
           label: r.name,
           sub: `${r.retailer_type ?? "—"} • ${r.city ?? "—"}${r.area ? `, ${r.area}` : ""}${r.pincode ? ` - ${r.pincode}` : ""}${r.phone ? ` • ${r.phone}` : ""}${r.email ? ` • ${r.email}` : ""}`,
           value: inr(r.outstanding),

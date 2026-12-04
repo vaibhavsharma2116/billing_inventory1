@@ -109,7 +109,7 @@ function AdminReportPage() {
               return r.link ? (
                 <Link
                   key={r.key}
-                  to="/admin-csa/$id"
+                  to={r.link.to}
                   params={{ id: r.link.id }}
                   className="flex items-center justify-between gap-3 p-3 text-sm transition-colors hover:bg-muted/50"
                 >

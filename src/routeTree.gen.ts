@@ -43,7 +43,9 @@ import { Route as AuthenticatedReportsRouteImport } from './routes/_authenticate
 import { Route as AuthenticatedSalesmanRouteImport } from './routes/_authenticated/salesman'
 import { Route as AuthenticatedStockAdjustRouteImport } from './routes/_authenticated/stock-adjust'
 import { Route as AuthenticatedAdminCsaIdRouteImport } from './routes/_authenticated/admin-csa.$id'
+import { Route as AuthenticatedAdminDistributorIdRouteImport } from './routes/_authenticated/admin-distributor.$id'
 import { Route as AuthenticatedAdminReportCardRouteImport } from './routes/_authenticated/admin-report.$card'
+import { Route as AuthenticatedAdminRetailerIdRouteImport } from './routes/_authenticated/admin-retailer.$id'
 import { Route as AuthenticatedBusinessReportCardRouteImport } from './routes/_authenticated/business-report.$card'
 import { Route as AuthenticatedCsaReportCardRouteImport } from './routes/_authenticated/csa-report.$card'
 import { Route as AuthenticatedDepotOrderOrderIdRouteImport } from './routes/_authenticated/depot-order.$orderId'
@@ -238,10 +240,22 @@ const AuthenticatedAdminCsaIdRoute = AuthenticatedAdminCsaIdRouteImport.update({
   path: '/admin-csa/$id',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedAdminDistributorIdRoute =
+  AuthenticatedAdminDistributorIdRouteImport.update({
+    id: '/admin-distributor/$id',
+    path: '/admin-distributor/$id',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedAdminReportCardRoute =
   AuthenticatedAdminReportCardRouteImport.update({
     id: '/admin-report/$card',
     path: '/admin-report/$card',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedAdminRetailerIdRoute =
+  AuthenticatedAdminRetailerIdRouteImport.update({
+    id: '/admin-retailer/$id',
+    path: '/admin-retailer/$id',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
 const AuthenticatedBusinessReportCardRoute =
@@ -363,7 +377,9 @@ export interface FileRoutesByFullPath {
   '/salesman': typeof AuthenticatedSalesmanRoute
   '/stock-adjust': typeof AuthenticatedStockAdjustRoute
   '/admin-csa/$id': typeof AuthenticatedAdminCsaIdRoute
+  '/admin-distributor/$id': typeof AuthenticatedAdminDistributorIdRoute
   '/admin-report/$card': typeof AuthenticatedAdminReportCardRoute
+  '/admin-retailer/$id': typeof AuthenticatedAdminRetailerIdRoute
   '/business-report/$card': typeof AuthenticatedBusinessReportCardRoute
   '/csa-report/$card': typeof AuthenticatedCsaReportCardRoute
   '/depot-order/$orderId': typeof AuthenticatedDepotOrderOrderIdRoute
@@ -413,7 +429,9 @@ export interface FileRoutesByTo {
   '/salesman': typeof AuthenticatedSalesmanRoute
   '/stock-adjust': typeof AuthenticatedStockAdjustRoute
   '/admin-csa/$id': typeof AuthenticatedAdminCsaIdRoute
+  '/admin-distributor/$id': typeof AuthenticatedAdminDistributorIdRoute
   '/admin-report/$card': typeof AuthenticatedAdminReportCardRoute
+  '/admin-retailer/$id': typeof AuthenticatedAdminRetailerIdRoute
   '/business-report/$card': typeof AuthenticatedBusinessReportCardRoute
   '/csa-report/$card': typeof AuthenticatedCsaReportCardRoute
   '/depot-order/$orderId': typeof AuthenticatedDepotOrderOrderIdRoute
@@ -465,7 +483,9 @@ export interface FileRoutesById {
   '/_authenticated/salesman': typeof AuthenticatedSalesmanRoute
   '/_authenticated/stock-adjust': typeof AuthenticatedStockAdjustRoute
   '/_authenticated/admin-csa/$id': typeof AuthenticatedAdminCsaIdRoute
+  '/_authenticated/admin-distributor/$id': typeof AuthenticatedAdminDistributorIdRoute
   '/_authenticated/admin-report/$card': typeof AuthenticatedAdminReportCardRoute
+  '/_authenticated/admin-retailer/$id': typeof AuthenticatedAdminRetailerIdRoute
   '/_authenticated/business-report/$card': typeof AuthenticatedBusinessReportCardRoute
   '/_authenticated/csa-report/$card': typeof AuthenticatedCsaReportCardRoute
   '/_authenticated/depot-order/$orderId': typeof AuthenticatedDepotOrderOrderIdRoute
@@ -517,7 +537,9 @@ export interface FileRouteTypes {
     | '/salesman'
     | '/stock-adjust'
     | '/admin-csa/$id'
+    | '/admin-distributor/$id'
     | '/admin-report/$card'
+    | '/admin-retailer/$id'
     | '/business-report/$card'
     | '/csa-report/$card'
     | '/depot-order/$orderId'
@@ -567,7 +589,9 @@ export interface FileRouteTypes {
     | '/salesman'
     | '/stock-adjust'
     | '/admin-csa/$id'
+    | '/admin-distributor/$id'
     | '/admin-report/$card'
+    | '/admin-retailer/$id'
     | '/business-report/$card'
     | '/csa-report/$card'
     | '/depot-order/$orderId'
@@ -618,7 +642,9 @@ export interface FileRouteTypes {
     | '/_authenticated/salesman'
     | '/_authenticated/stock-adjust'
     | '/_authenticated/admin-csa/$id'
+    | '/_authenticated/admin-distributor/$id'
     | '/_authenticated/admin-report/$card'
+    | '/_authenticated/admin-retailer/$id'
     | '/_authenticated/business-report/$card'
     | '/_authenticated/csa-report/$card'
     | '/_authenticated/depot-order/$orderId'
@@ -882,11 +908,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminCsaIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/admin-distributor/$id': {
+      id: '/_authenticated/admin-distributor/$id'
+      path: '/admin-distributor/$id'
+      fullPath: '/admin-distributor/$id'
+      preLoaderRoute: typeof AuthenticatedAdminDistributorIdRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/admin-report/$card': {
       id: '/_authenticated/admin-report/$card'
       path: '/admin-report/$card'
       fullPath: '/admin-report/$card'
       preLoaderRoute: typeof AuthenticatedAdminReportCardRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/admin-retailer/$id': {
+      id: '/_authenticated/admin-retailer/$id'
+      path: '/admin-retailer/$id'
+      fullPath: '/admin-retailer/$id'
+      preLoaderRoute: typeof AuthenticatedAdminRetailerIdRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/business-report/$card': {
@@ -1021,7 +1061,9 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedSalesmanRoute: typeof AuthenticatedSalesmanRoute
   AuthenticatedStockAdjustRoute: typeof AuthenticatedStockAdjustRoute
   AuthenticatedAdminCsaIdRoute: typeof AuthenticatedAdminCsaIdRoute
+  AuthenticatedAdminDistributorIdRoute: typeof AuthenticatedAdminDistributorIdRoute
   AuthenticatedAdminReportCardRoute: typeof AuthenticatedAdminReportCardRoute
+  AuthenticatedAdminRetailerIdRoute: typeof AuthenticatedAdminRetailerIdRoute
   AuthenticatedBusinessReportCardRoute: typeof AuthenticatedBusinessReportCardRoute
   AuthenticatedCsaReportCardRoute: typeof AuthenticatedCsaReportCardRoute
   AuthenticatedDepotOrderOrderIdRoute: typeof AuthenticatedDepotOrderOrderIdRoute
@@ -1069,7 +1111,9 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedSalesmanRoute: AuthenticatedSalesmanRoute,
   AuthenticatedStockAdjustRoute: AuthenticatedStockAdjustRoute,
   AuthenticatedAdminCsaIdRoute: AuthenticatedAdminCsaIdRoute,
+  AuthenticatedAdminDistributorIdRoute: AuthenticatedAdminDistributorIdRoute,
   AuthenticatedAdminReportCardRoute: AuthenticatedAdminReportCardRoute,
+  AuthenticatedAdminRetailerIdRoute: AuthenticatedAdminRetailerIdRoute,
   AuthenticatedBusinessReportCardRoute: AuthenticatedBusinessReportCardRoute,
   AuthenticatedCsaReportCardRoute: AuthenticatedCsaReportCardRoute,
   AuthenticatedDepotOrderOrderIdRoute: AuthenticatedDepotOrderOrderIdRoute,
