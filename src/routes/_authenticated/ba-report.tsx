@@ -286,7 +286,7 @@ function BaReportPage() {
           value={`${achievement.toFixed(0)}%`}
           tone={achievement >= 100 ? "success" : "warning"}
         />
-        <StatCard label="Incentive" value={compactInr(incentive)} tone={incentive > 0 ? "success" : "warning"} hint={`${slab.pct}% slab`} />
+        <StatCard label="Incentive" value={compactInr(incentive)} tone={incentive > 0 ? "success" : "warning"} hint={slab.hint} />
         <StatCard label="Present Days" value={String(presentDays)} />
         <StatCard label="Net Salary" value={compactInr(netPay)} tone="success" hint={monthLabel} />
       </div>
@@ -346,7 +346,7 @@ function BaReportPage() {
               ))}
             </div>
             <p className="p-3 pt-0 text-xs text-muted-foreground">
-              Incentive is calculated automatically on achieved counter sale and added to the salary slip.
+              Incentive is calculated automatically on monthly sale target achievement and added to the salary slip.
             </p>
           </Section>
         </TabsContent>

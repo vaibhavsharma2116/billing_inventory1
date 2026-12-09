@@ -75,7 +75,7 @@ export function TargetAssign({ team = [] }: { team?: { id: string; full_name: st
   return (
     <Section title="Assign targets">
       <p className="mb-3 text-xs text-muted-foreground">
-        Monthly target salesman ke dashboard par dikhta hai, daily target BA counter par. Sirf aapki reporting team dikhegi.
+        Monthly target salesman aur BA incentive ke liye use hota hai, daily target BA counter par dikhta hai. Sirf aapki reporting team dikhegi.
       </p>
 
       <div className="grid gap-3 sm:grid-cols-2">
@@ -97,7 +97,7 @@ export function TargetAssign({ team = [] }: { team?: { id: string; full_name: st
           </Select>
         </div>
         <div className="space-y-1.5">
-          <Label>Monthly target (₹) — salesman</Label>
+          <Label>Monthly target (₹) — salesman &amp; BA</Label>
           <Input inputMode="numeric" value={monthly} onChange={(e) => setMonthly(e.target.value)} placeholder="0" />
         </div>
         <div className="space-y-1.5">

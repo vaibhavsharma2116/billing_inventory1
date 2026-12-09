@@ -50,18 +50,18 @@ export function valueScheme(schemes: SchemeRow[], orderValue: number) {
   return { discount: (orderValue * (s.discount_pct ?? 0)) / 100, scheme: s };
 }
 
-export type IncentiveSlab = { minPct: number; pct: number; label: string };
+export type IncentiveSlab = { minPct: number; amount: number; hint: string; label: string };
 
 export const INCENTIVE_SLABS: IncentiveSlab[] = [
-  { minPct: 120, pct: 5, label: "120% and above — 5% of sales" },
-  { minPct: 100, pct: 3, label: "100% to 119% — 3% of sales" },
-  { minPct: 80, pct: 1.5, label: "80% to 99% — 1.5% of sales" },
-  { minPct: 0, pct: 0, label: "Below 80% — no incentive" },
+  { minPct: 120, amount: 2000, hint: "120%+ slab", label: "120% and above — ₹2,000" },
+  { minPct: 100, amount: 1000, hint: "100%+ slab", label: "100% to 119% — ₹1,000" },
+  { minPct: 90, amount: 500, hint: "90%+ slab", label: "90% to 99% — ₹500" },
+  { minPct: 0, amount: 0, hint: "Below 90%", label: "Below 90% — no incentive" },
 ];
 
 export function incentiveFor(sales: number, target: number) {
-  const achievement = target > 0 ? (sales / target) * 100 : 0;
+  const achievement = target > 0 ? Math.round(((sales * 100) / target) * 1e6) / 1e6 : 0;
   const slab = INCENTIVE_SLABS.find((s) => achievement >= s.minPct) ?? INCENTIVE_SLABS[INCENTIVE_SLABS.length - 1]!;
-  return { achievement, slab, amount: (sales * slab.pct) / 100 };
+  return { achievement, slab, amount: target > 0 ? slab.amount : 0 };
 }
 
