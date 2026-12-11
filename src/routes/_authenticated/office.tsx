@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -16,6 +16,11 @@ import { BAAppointments } from "@/components/sfa/BAAppointments";
 import { SocialCalendar } from "@/components/sfa/SocialCalendar";
 import { AccountCompliance } from "@/components/sfa/AccountCompliance";
 import { BarcodeTracker } from "@/components/sfa/BarcodeTracker";
+import {
+  useWorkingHours,
+  WorkingHoursBanner,
+  NineHourCompletionDialog,
+} from "@/components/sfa/WorkingHoursTracker";
 
 export const Route = createFileRoute("/_authenticated/office")({
   head: () => ({
@@ -43,7 +48,6 @@ function OfficePage() {
   const userId = me?.profile?.id;
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [checkoutNote, setCheckoutNote] = useState("");
-  const [elapsed, setElapsed] = useState("");
 
   const { data } = useQuery({
     queryKey: ["office-day", userId],
@@ -69,27 +73,6 @@ function OfficePage() {
     },
   });
 
-  // Live working-time clock: ticks every second while checked in, freezes on checkout.
-  // MUST be placed after useQuery so that `data` is declared before being used in deps.
-  useEffect(() => {
-    const att = data?.attendance;
-    if (!att?.punch_in) { setElapsed(""); return; }
-    const punchIn = new Date(att.punch_in).getTime();
-    const end = att.punch_out ? new Date(att.punch_out).getTime() : null;
-    const tick = () => {
-      const diff = Math.max((end ?? Date.now()) - punchIn, 0);
-      const h = Math.floor(diff / 3600000);
-      const m = Math.floor((diff % 3600000) / 60000);
-      const s = Math.floor((diff % 60000) / 1000);
-      setElapsed(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`);
-    };
-    tick();
-    // Start interval only when not yet checked out; always return cleanup
-    const timerId = end ? undefined : setInterval(tick, 1000);
-    return () => { if (timerId !== undefined) clearInterval(timerId); };
-  }, [data?.attendance]);
-
-
   const tasks = data?.tasks ?? [];
   const doneToday = tasks.filter((t) => t.status === "done").length;
   const pendingToday = tasks.length - doneToday;
@@ -104,6 +87,11 @@ function OfficePage() {
     : "—";
 
   const punchedIn = !!data?.attendance?.punch_in && !data?.attendance?.punch_out;
+  const workHours = useWorkingHours({
+    punchIn: data?.attendance?.punch_in,
+    punchOut: data?.attendance?.punch_out,
+    userId,
+  });
   const todayReview = reviews.find((r) => r.work_date === today());
 
   const punch = useMutation({
@@ -176,17 +164,7 @@ function OfficePage() {
             />
           </div>
         ) : null}
-        {elapsed ? (
-          <div className="mt-3 rounded-xl bg-primary-foreground/10 px-4 py-3">
-            <p className="text-xs uppercase tracking-widest opacity-70">Working time</p>
-            <p className="mt-0.5 font-mono text-2xl font-semibold tabular-nums">{elapsed}</p>
-            <p className="mt-1 text-xs opacity-80">
-              In: {data?.attendance?.punch_in ? new Date(data.attendance.punch_in).toLocaleTimeString("en-IN") : "—"}
-              {" · "}
-              Out: {data?.attendance?.punch_out ? new Date(data.attendance.punch_out).toLocaleTimeString("en-IN") : "running"}
-            </p>
-          </div>
-        ) : null}
+        <WorkingHoursBanner state={workHours} />
         <div className="mt-4 flex gap-2">
           <Button
             variant="secondary"
@@ -288,7 +266,12 @@ function OfficePage() {
       <BarcodeTracker userId={userId} />
 
       <LeaveApply userId={userId} />
-
+      <NineHourCompletionDialog
+        state={workHours}
+        onPunchOut={() => punch.mutate("out")}
+        isPending={punch.isPending}
+        actionLabel="Check Out"
+      />
     </Shell>
   );
 }

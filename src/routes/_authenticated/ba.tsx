@@ -22,6 +22,11 @@ import { getPosition, useLocationTracking, reverseGeocode } from "@/hooks/useLoc
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
+import {
+  useWorkingHours,
+  WorkingHoursBanner,
+  NineHourCompletionDialog,
+} from "@/components/sfa/WorkingHoursTracker";
 
 export const Route = createFileRoute("/_authenticated/ba")({
   head: () => ({
@@ -113,6 +118,11 @@ function BaPage() {
   const dailyAchievement = dailyTarget > 0 ? Math.min(100, Math.round((salesValue / dailyTarget) * 100)) : 0;
   const stockUnits = stock.reduce((s, r) => s + Number(r.qty), 0);
   const checkedIn = !!data?.attendance?.punch_in && !data?.attendance?.punch_out;
+  const workHours = useWorkingHours({
+    punchIn: data?.attendance?.punch_in,
+    punchOut: data?.attendance?.punch_out,
+    userId,
+  });
   const { last: livePoint, error: gpsError } = useLocationTracking(checkedIn, userId);
 
   const qtyOf = (productId: string) => Number(stock.find((s) => s.product_id === productId)?.qty ?? 0);
@@ -311,6 +321,7 @@ function BaPage() {
             <div className="h-full rounded-full bg-primary-foreground" style={{ width: `${dailyAchievement}%` }} />
           </div>
         ) : null}
+        <WorkingHoursBanner state={workHours} />
         <div className="mt-4 flex gap-2">
           <Button
             variant="secondary"
@@ -634,6 +645,12 @@ function BaPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      <NineHourCompletionDialog
+        state={workHours}
+        onPunchOut={handleCheckOut}
+        isPending={attend.isPending}
+        actionLabel="Check Out (GPS)"
+      />
     </Shell>
   );
 }

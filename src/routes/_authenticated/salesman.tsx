@@ -15,6 +15,11 @@ import { MarkVisitDialog } from "@/components/sfa/MarkVisitDialog";
 import { DistributorVisitDialog } from "@/components/sfa/DistributorVisitDialog";
 import { LeaveApply } from "@/components/sfa/LeaveApply";
 import { PaymentHistory } from "@/components/sfa/PaymentHistory";
+import {
+  useWorkingHours,
+  WorkingHoursBanner,
+  NineHourCompletionDialog,
+} from "@/components/sfa/WorkingHoursTracker";
 import { inr, stockTone } from "@/lib/sfa";
 import { useLocationTracking, tryGetPosition, reverseGeocode } from "@/hooks/useLocationTracking";
 import { useMappedDistributors } from "@/hooks/useMappedDistributors";
@@ -178,6 +183,11 @@ function SalesmanPage() {
   const achievement = hasTarget ? Math.min(100, Math.round((monthSales / targetAmt) * 100)) : 0;
   const monthLabel = new Date().toLocaleDateString("en-IN", { month: "long", year: "numeric" });
   const punchedIn = !!data?.attendance?.punch_in && !data?.attendance?.punch_out;
+  const workHours = useWorkingHours({
+    punchIn: data?.attendance?.punch_in,
+    punchOut: data?.attendance?.punch_out,
+    userId,
+  });
   const { last: livePoint, error: gpsError } = useLocationTracking(punchedIn, userId);
 
 
@@ -225,6 +235,7 @@ function SalesmanPage() {
           <span>{hasTarget ? `${achievement}% achieved` : `Today ${inr(sales)}`}</span>
         </div>
         <Progress value={achievement} className="mt-2 bg-primary-foreground/20" />
+        <WorkingHoursBanner state={workHours} />
         <div className="mt-4 flex gap-2">
           <Button
             variant="secondary"
@@ -243,14 +254,6 @@ function SalesmanPage() {
             </Link>
           </Button>
         </div>
-        {data?.attendance?.punch_in ? (
-          <p className="mt-2 text-xs opacity-90">
-            Punch in: {new Date(data.attendance.punch_in).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-            {data.attendance.punch_out
-              ? ` · Punch out: ${new Date(data.attendance.punch_out).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}`
-              : " · Currently on duty"}
-          </p>
-        ) : null}
       </div>
 
       {punchedIn && (
@@ -524,6 +527,12 @@ function SalesmanPage() {
 
       <PaymentHistory userId={userId} />
       <LeaveApply userId={userId} />
+      <NineHourCompletionDialog
+        state={workHours}
+        onPunchOut={() => punch.mutate("out")}
+        isPending={punch.isPending}
+        actionLabel="Punch Out"
+      />
     </Shell>
   );
 }
