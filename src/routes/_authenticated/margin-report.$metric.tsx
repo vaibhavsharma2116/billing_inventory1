@@ -12,6 +12,19 @@ import { fetchMarginBudget, type PartyMargin } from "@/lib/margin-budget";
 import { downloadReportPdf, rs } from "@/lib/report-pdf";
 
 export const Route = createFileRoute("/_authenticated/margin-report/$metric")({
+  validateSearch: (
+    s: Record<string, unknown>,
+  ): {
+    dists?: string | undefined;
+    csas?: string | undefined;
+    from?: string | undefined;
+    to?: string | undefined;
+  } => ({
+    dists: typeof s["dists"] === "string" ? s["dists"] : undefined,
+    csas: typeof s["csas"] === "string" ? s["csas"] : undefined,
+    from: typeof s["from"] === "string" ? s["from"] : undefined,
+    to: typeof s["to"] === "string" ? s["to"] : undefined,
+  }),
   head: () => ({
     meta: [
       { title: "Margin Report — POPPiK SFA" },
@@ -42,18 +55,29 @@ const fmt = (v: number) => (v < 0 ? `-${inr(-v)}` : inr(v));
 
 function MarginReportPage() {
   const { metric: metricParam } = Route.useParams();
+  const search = Route.useSearch();
   const metric: Metric = (["allowed", "given", "balance", "overspent"] as const).includes(metricParam as Metric)
     ? (metricParam as Metric)
     : "allowed";
   const meta = META[metric];
 
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const distributorIds = search.dists === undefined ? null : search.dists ? search.dists.split(",").filter(Boolean) : [];
+  const csaIds = search.csas === undefined ? null : search.csas ? search.csas.split(",").filter(Boolean) : [];
+  const isScoped = distributorIds !== null || csaIds !== null;
+
+  const [from, setFrom] = useState(search.from ?? "");
+  const [to, setTo] = useState(search.to ?? "");
   const [partyFilter, setPartyFilter] = useState("");
 
   const { data, isLoading } = useQuery({
-    queryKey: ["margin-budget-report", from, to],
-    queryFn: () => fetchMarginBudget({ from: from || undefined, to: to || undefined }),
+    queryKey: ["margin-budget-report", distributorIds, csaIds, from, to],
+    queryFn: () =>
+      fetchMarginBudget({
+        distributorIds,
+        csaIds,
+        from: from || undefined,
+        to: to || undefined,
+      }),
   });
 
   const parties = useMemo(() => {
@@ -120,6 +144,7 @@ function MarginReportPage() {
             <ArrowLeft className="mr-1 h-4 w-4" /> Back
           </Link>
         </Button>
+        {isScoped ? <Badge variant="secondary">Zone-scoped report</Badge> : null}
         <div className="ml-auto flex gap-2">
           <Button size="sm" variant="outline" onClick={exportPdf} disabled={parties.length === 0}>
             Download PDF

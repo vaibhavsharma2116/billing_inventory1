@@ -39,7 +39,17 @@ export function MarginBudget({ distributorIds = null, csaIds = null, title = "Ma
     return list.filter((p) => p.name.toLowerCase().includes(q) || p.area.toLowerCase().includes(q));
   }, [data, partyFilter]);
 
-  const openReport = (metric: string) => navigate({ to: "/margin-report/$metric", params: { metric } });
+  const openReport = (metric: string) =>
+    navigate({
+      to: "/margin-report/$metric",
+      params: { metric },
+      search: {
+        ...(distributorIds !== null ? { dists: distributorIds.join(",") } : {}),
+        ...(csaIds !== null ? { csas: csaIds.join(",") } : {}),
+        ...(from ? { from } : {}),
+        ...(to ? { to } : {}),
+      },
+    });
 
   const exportPdf = () => {
     if (!data) return;

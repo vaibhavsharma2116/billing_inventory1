@@ -1,9 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
 import { Fragment, useState, useMemo, lazy, Suspense, type ReactNode } from "react";
 import { ClientOnly } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useMe, roleLabel, type AppRole } from "@/hooks/useAuth";
+import { getManagerScopeMeta } from "@/lib/manager-scope.functions";
 import { Shell, StatCard, Section } from "@/components/sfa/Shell";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +18,21 @@ const LiveMap = lazy(() => import("@/components/sfa/LiveMap"));
 
 const monthStart = () => new Date().toISOString().slice(0, 8) + "01";
 const todayStr = () => new Date().toISOString().slice(0, 10);
+
+async function fetchAllRows<T>(
+  buildPage: (fromIdx: number, toIdx: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+): Promise<{ data: T[]; error: unknown }> {
+  const PAGE = 1000;
+  const all: T[] = [];
+  for (let offset = 0; ; offset += PAGE) {
+    const res = await buildPage(offset, offset + PAGE - 1);
+    if (res.error) return { data: all, error: res.error };
+    const rows = res.data ?? [];
+    all.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  return { data: all, error: null };
+}
 import { downloadReportPdf, rs } from "@/lib/report-pdf";
 import { MarginBudget } from "@/components/sfa/MarginBudget";
 import { TargetAssign } from "@/components/sfa/TargetAssign";
@@ -44,6 +61,7 @@ export const Route = createFileRoute("/_authenticated/manager")({
 
 function ManagerDashboard() {
   const { data: me } = useMe();
+  const fetchScopeMeta = useServerFn(getManagerScopeMeta);
   const [card, setCard] = useState<string | null>(null);
   const [from, setFrom] = useState(monthStart());
   const [to, setTo] = useState(todayStr());
@@ -62,46 +80,80 @@ function ManagerDashboard() {
     enabled: !!me?.profile?.id,
     queryFn: async () => {
       const managerId = me!.profile!.id;
-      const [dist, csa, ret, ord, coll, vis, att, attToday, ba, prof, asg, dep, lvs, hols, uRoles] = await Promise.all([
+      const [dist, csa, ret, ord, coll, vis, distVis, att, attToday, ba, prof, asg, dep, lvs, hols, uRoles, scopeMeta] = await Promise.all([
         supabase.from("distributors").select("id, name, city, state, outstanding, csa_id"),
         supabase.from("csas").select("id, name, city, state, depot_id"),
-        supabase.from("retailers").select("id, name, city, retailer_type, distributor_id, outstanding, credit_limit"),
-        supabase
-          .from("orders")
-          .select("id, order_no, kind, status, total_amount, created_at, distributor_id, csa_id, retailer_id, salesman_id, depot_id")
-          .gte("created_at", `${from}T00:00:00`)
-          .lte("created_at", `${to}T23:59:59`)
-          .order("created_at", { ascending: false }),
-        supabase.from("collections").select("id, amount, mode, created_at, retailer_id, salesman_id")
-          .gte("created_at", `${from}T00:00:00`)
-          .lte("created_at", `${to}T23:59:59`),
-        supabase.from("visits").select("id, salesman_id, retailer_id, productive, checked_in_at")
-          .gte("checked_in_at", `${from}T00:00:00`)
-          .lte("checked_in_at", `${to}T23:59:59`),
-        supabase.from("attendance").select("id, user_id, work_date, punch_in, punch_out, lat, lng, location_label")
-          .gte("work_date", attFrom)
-          .lte("work_date", attTo)
-          .order("work_date", { ascending: false })
-          .limit(1000),
+        fetchAllRows((fromIdx, toIdx) =>
+          supabase.from("retailers").select("id, name, city, retailer_type, distributor_id, outstanding, credit_limit").range(fromIdx, toIdx),
+        ),
+        fetchAllRows((fromIdx, toIdx) =>
+          supabase
+            .from("orders")
+            .select("id, order_no, kind, status, total_amount, created_at, distributor_id, csa_id, retailer_id, salesman_id, depot_id")
+            .gte("created_at", `${from}T00:00:00`)
+            .lte("created_at", `${to}T23:59:59`)
+            .order("created_at", { ascending: false })
+            .range(fromIdx, toIdx),
+        ),
+        fetchAllRows((fromIdx, toIdx) =>
+          supabase
+            .from("collections")
+            .select("id, amount, mode, created_at, retailer_id, salesman_id")
+            .gte("created_at", `${from}T00:00:00`)
+            .lte("created_at", `${to}T23:59:59`)
+            .range(fromIdx, toIdx),
+        ),
+        fetchAllRows((fromIdx, toIdx) =>
+          supabase
+            .from("visits")
+            .select("id, salesman_id, retailer_id, productive, checked_in_at")
+            .gte("checked_in_at", `${from}T00:00:00`)
+            .lte("checked_in_at", `${to}T23:59:59`)
+            .range(fromIdx, toIdx),
+        ),
+        fetchAllRows((fromIdx, toIdx) =>
+          supabase
+            .from("distributor_visits")
+            .select("id, salesman_id, distributor_name, visited_at")
+            .gte("visited_at", `${from}T00:00:00`)
+            .lte("visited_at", `${to}T23:59:59`)
+            .range(fromIdx, toIdx),
+        ),
+        fetchAllRows((fromIdx, toIdx) =>
+          supabase
+            .from("attendance")
+            .select("id, user_id, work_date, punch_in, punch_out, lat, lng, location_label")
+            .gte("work_date", attFrom)
+            .lte("work_date", attTo)
+            .order("work_date", { ascending: false })
+            .range(fromIdx, toIdx),
+        ),
         supabase
           .from("attendance")
           .select("id, user_id, work_date, punch_in, punch_out, lat, lng, location_label")
           .eq("work_date", teamDate),
-        supabase.from("ba_sales").select("id, ba_id, amount, qty, sale_date")
-          .gte("sale_date", from)
-          .lte("sale_date", to),
+        fetchAllRows((fromIdx, toIdx) =>
+          supabase
+            .from("ba_sales")
+            .select("id, ba_id, amount, qty, sale_date, products(name)")
+            .gte("sale_date", from)
+            .lte("sale_date", to)
+            .order("sale_date", { ascending: false })
+            .range(fromIdx, toIdx),
+        ),
         supabase.from("profiles").select("id, full_name, phone, designation, distributor_id, csa_id, depot_id, reports_to"),
         supabase.from("manager_assignments").select("manager_id, distributor_id, csa_id, member_id"),
         supabase.from("depots").select("id, name, city, state"),
-        supabase.from("leaves").select("user_id, from_date, to_date, status").eq("status", "approved").lte("from_date", to).gte("to_date", from),
+        supabase.from("leaves").select("user_id, from_date, to_date, status, leave_type").eq("status", "approved").lte("from_date", to).gte("to_date", from),
         supabase.from("company_holidays").select("id, date, name").gte("date", from).lte("date", to),
         supabase.from("user_roles").select("user_id, role"),
+        fetchScopeMeta().catch(() => null),
       ]);
 
 
-      const allAssignments = asg.data ?? [];
+      const allAssignments = scopeMeta?.assignments ?? asg.data ?? [];
       const allProfiles = prof.data ?? [];
-      const rolesList = (uRoles.data ?? []) as { user_id: string; role: string }[];
+      const rolesList = (scopeMeta?.userRoles ?? uRoles.data ?? []) as { user_id: string; role: string }[];
 
       const rolePriority = (r: string) => {
         if (r === "super_admin") return 100;
@@ -177,7 +229,8 @@ function ManagerDashboard() {
         (csa.data ?? []).forEach((c) => csaIds.add(c.id));
       } else {
         allProfiles.forEach((p) => {
-          if (downline.has(p.id)) {
+          const inScope = downline.has(p.id) || (!!p.reports_to && downline.has(p.reports_to));
+          if (inScope) {
             if (p.distributor_id) distIds.add(p.distributor_id);
             if (p.csa_id) csaIds.add(p.csa_id);
           }
@@ -236,6 +289,9 @@ function ManagerDashboard() {
             (v.salesman_id && (teamEmployeeIds.has(v.salesman_id) || v.salesman_id === managerId)) ||
             (v.retailer_id && retailerIds.has(v.retailer_id)),
         ),
+        distributorVisits: (distVis.data ?? []).filter(
+          (dv) => dv.salesman_id && (teamEmployeeIds.has(dv.salesman_id) || dv.salesman_id === managerId),
+        ),
         attendance: combinedAttendance.filter((a) => teamEmployeeIds.has(a.user_id) || a.user_id === managerId),
         baSales: (ba.data ?? []).filter((b) => b.ba_id && (teamEmployeeIds.has(b.ba_id) || b.ba_id === managerId)),
         leaves: (lvs.data ?? []).filter((l) => l.user_id && (teamEmployeeIds.has(l.user_id) || l.user_id === managerId)),
@@ -260,6 +316,8 @@ function ManagerDashboard() {
   const retailerOutstanding = (data?.retailers ?? []).reduce((a, r) => a + Number(r.outstanding ?? 0), 0);
   const outstanding = distOutstanding + retailerOutstanding;
   const visits = data?.visits ?? [];
+  const distVisits = data?.distributorVisits ?? [];
+  const totalVisitsCount = visits.length + distVisits.length;
   const productive = visits.filter((v) => v.productive).length;
 
   const nameOfUser = (id: string | null) =>
@@ -328,15 +386,22 @@ function ManagerDashboard() {
       .filter((b) => b.ba_id === p.id)
       .reduce((a, b) => a + Number(b.amount ?? 0), 0);
     const v = visits.filter((x) => x.salesman_id === p.id);
-    const present = (data?.attendance ?? []).filter((a) => a.user_id === p.id && a.punch_in).length;
+    const dv = distVisits.filter((x) => x.salesman_id === p.id);
+    const present = new Set(
+      (data?.attendance ?? [])
+        .filter((a) => a.user_id === p.id && a.punch_in && a.work_date >= from && a.work_date <= to)
+        .map((a) => a.work_date),
+    ).size;
 
     // Calculate leave days intersecting with [from, to]
     let leaveDays = 0;
-    (data?.leaves ?? []).filter(l => l.user_id === p.id).forEach(l => {
+    (data?.leaves ?? []).filter((l) => l.user_id === p.id).forEach((l) => {
       const s = l.from_date! < from ? from : l.from_date!;
       const e = l.to_date! > to ? to : l.to_date!;
       if (s <= e) {
-        leaveDays += Math.floor((new Date(e).getTime() - new Date(s).getTime()) / (1000 * 60 * 60 * 24)) + 1;
+        const span = Math.floor((new Date(e).getTime() - new Date(s).getTime()) / (1000 * 60 * 60 * 24)) + 1;
+        const isHalf = String((l as { leave_type?: string | null }).leave_type ?? "").toLowerCase().includes("half");
+        leaveDays += isHalf && span === 1 ? 0.5 : span;
       }
     });
 
@@ -345,18 +410,23 @@ function ManagerDashboard() {
     const coll = (data?.collections ?? [])
       .filter((c) => c.salesman_id === p.id)
       .reduce((a, c) => a + Number(c.amount ?? 0), 0);
+
+    const rawRole = data?.roleMap?.get(p.id) || p.designation || "salesman";
+    const roleDisplay = p.designation?.trim() || (roleLabel[rawRole as AppRole] ?? rawRole.toUpperCase());
+
     return {
       id: p.id,
       name: p.full_name || "—",
-      designation: p.designation ?? "",
+      designation: roleDisplay,
       sales: sum(os) + baAmt,
-      visits: v.length,
+      visits: v.length + dv.length,
+      retailerVisits: v.length,
+      distVisits: dv.length,
       productive: v.filter((x) => x.productive).length,
       collections: coll,
       presentDays: present,
       leaveDays,
       holidays: hols,
-
     };
   });
 
@@ -364,10 +434,11 @@ function ManagerDashboard() {
     .filter((p) => (p as { reports_to?: string | null }).reports_to && p.id !== me?.profile?.id)
     .map((p) => {
       const mgr = (p as { reports_to?: string | null }).reports_to ?? null;
+      const rawRole = data?.roleMap?.get(p.id) || p.designation || "salesman";
       return {
         id: p.id,
         name: p.full_name || "—",
-        designation: p.designation ?? "",
+        designation: p.designation?.trim() || (roleLabel[rawRole as AppRole] ?? rawRole.toUpperCase()),
         managerName: mgr === me?.profile?.id ? "you" : nameOfUser(mgr),
       };
     });
@@ -684,7 +755,7 @@ function ManagerDashboard() {
             <Badge variant="secondary">{depotRows.length} master depots</Badge>
             <Badge variant="secondary">{retailerRows.length} retailers</Badge>
             <Badge variant="secondary">
-              {visits.length} visits · {productive} productive
+              {totalVisitsCount} visits · {productive} productive
             </Badge>
             <Button size="sm" variant="outline" className="ml-auto" onClick={exportPdf}>
               Download PDF
@@ -1074,20 +1145,30 @@ function ManagerDashboard() {
                       ])}
                       detail={(i) => {
                         const t = teamRows[i]!;
-                        const rows = secondary
+                        const orderDetailRows = secondary
                           .filter((o) => o.salesman_id === t.id)
                           .map((o) => [o.order_no, nameOfRetailer(o.retailer_id), o.status, inr(Number(o.total_amount ?? 0)), dt(o.created_at)]);
+                        const baDetailRows = (data?.baSales ?? [])
+                          .filter((b) => b.ba_id === t.id)
+                          .map((b) => {
+                            const prod = (b as { products?: { name?: string | null } | null }).products?.name ?? "Counter Sale";
+                            return ["BA Sale", prod, `${b.qty} pcs`, inr(Number(b.amount ?? 0)), dt(b.sale_date)];
+                          });
+                        const distVisitDetailRows = distVisits
+                          .filter((dv) => dv.salesman_id === t.id)
+                          .map((dv) => ["Dist Visit", dv.distributor_name || "Distributor", "Visited", "—", dt(dv.visited_at)]);
+                        const rows = [...orderDetailRows, ...baDetailRows, ...distVisitDetailRows];
                         return (
                           <MiniDetail
                             stats={[
                               ["Sales", inr(t.sales)],
-                              ["Visits", `${t.productive}/${t.visits} productive`],
+                              ["Visits", `${t.productive}/${t.retailerVisits} retailer · ${t.distVisits} distributor`],
                               ["Collections", inr(t.collections)],
                               ["Present", String(t.presentDays)],
                               ["Leaves", String(t.leaveDays)],
                               ["Holidays", String(t.holidays)],
                             ]}
-                            head={["Order", "Retailer", "Status", "Value", "Date"]}
+                            head={["Order / Entry", "Party / Product", "Status / Qty", "Value", "Date"]}
                             rows={rows}
                           />
                         );
