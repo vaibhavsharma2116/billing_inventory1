@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { appendAuditToNotes, formatDeactivationAuditLine } from "@/lib/deactivation-audit";
 
 const roles = [
   "salesman",
@@ -201,7 +202,15 @@ export const deleteAppUser = createServerFn({ method: "POST" })
 // HR / admin can remove an employee account (but not their own or an admin's).
 export const removeEmployee = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: unknown) => z.object({ id: z.string().uuid() }).parse(d))
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        id: z.string().uuid(),
+        reason: z.string().trim().optional(),
+        hrName: z.string().trim().optional(),
+      })
+      .parse(d),
+  )
   .handler(async ({ data, context }) => {
     const [adminRes, hrRes] = await Promise.all([
       context.supabase.rpc("has_role", { _user_id: context.userId, _role: "super_admin" }),
@@ -221,12 +230,36 @@ export const removeEmployee = createServerFn({ method: "POST" })
     if (roleErr) throw new Error(roleErr.message);
 
     await setAuthUserBanned(supabaseAdmin, data.id, true);
-    
-    // Mark as inactive in employee details
+
+    const { data: existingDetail } = await supabaseAdmin
+      .from("employee_details")
+      .select("notes, exit_date")
+      .eq("user_id", data.id)
+      .maybeSingle();
+
+    const auditLine =
+      data.reason || data.hrName
+        ? formatDeactivationAuditLine({
+            reason: data.reason || "Removed by HR/Admin",
+            hrName: data.hrName || "HR/Admin",
+          })
+        : null;
+    const mergedNotes = auditLine
+      ? appendAuditToNotes(existingDetail?.notes, auditLine)
+      : existingDetail?.notes ?? null;
+
+    // Mark as inactive in employee details (upsert so even employees without prior details keep audit)
     const { error: empErr } = await supabaseAdmin
       .from("employee_details")
-      .update({ status: "inactive", exit_date: new Date().toISOString().slice(0, 10) } as never)
-      .eq("user_id", data.id);
+      .upsert(
+        {
+          user_id: data.id,
+          status: "inactive",
+          exit_date: existingDetail?.exit_date ?? new Date().toISOString().slice(0, 10),
+          notes: mergedNotes,
+        } as never,
+        { onConflict: "user_id" },
+      );
     if (empErr) console.warn("Failed to update employee details on remove:", empErr);
     
     return { ok: true };

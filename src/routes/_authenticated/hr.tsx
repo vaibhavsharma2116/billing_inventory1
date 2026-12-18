@@ -29,6 +29,12 @@ import {
 } from "@/components/ui/select";
 import { inr, compactInr } from "@/lib/sfa";
 import { removeEmployee, setEmployeeAccessStatus } from "@/lib/admin-users.functions";
+import {
+  appendAuditToNotes,
+  formatDeactivationAuditLine,
+  formatReactivationAuditLine,
+  parseLatestDeactivationAudit,
+} from "@/lib/deactivation-audit";
 import { downloadReportPdf, rs } from "@/lib/report-pdf";
 import { useHolidays } from "@/hooks/useHolidays";
 
@@ -145,12 +151,17 @@ const monthStart = () => new Date().toISOString().slice(0, 8) + "01";
 const todayStr = () => new Date().toISOString().slice(0, 10);
 
 function HrPage() {
+  const { data: me } = useMe();
+  const defaultHrName = (me?.profile?.full_name ?? "").trim();
   const qc = useQueryClient();
   const navigate = useNavigate();
   const openReport = (card: string) => navigate({ to: "/hr-report/$card", params: { card } });
   const [search, setSearch] = useState("");
   const [editing, setEditing] = useState<EmployeeDetail | null>(null);
   const [editingName, setEditingName] = useState("");
+  const [removeTarget, setRemoveTarget] = useState<{ id: string; name: string } | null>(null);
+  const [removeReason, setRemoveReason] = useState("");
+  const [removeHrName, setRemoveHrName] = useState("");
   const [attDate, setAttDate] = useState(todayStr());
   const [attCity, setAttCity] = useState("all");
   const [attMode, setAttMode] = useState<"day" | "range">("day");
@@ -241,7 +252,7 @@ function HrPage() {
     if (!q) return profiles;
     return profiles.filter((p) => {
       const d = detailOf(p.id);
-      return [p.full_name, p.phone, p.employee_code, d?.department, d?.designation, d?.city]
+      return [p.full_name, p.phone, p.employee_code, d?.department, d?.designation, d?.city, d?.status, d?.notes]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q));
     });
@@ -341,15 +352,56 @@ function HrPage() {
   );
 
   const saveDetail = useMutation({
-    mutationFn: async (row: EmployeeDetail) => {
+    mutationFn: async ({
+      row,
+      reason,
+      hrName,
+    }: {
+      row: EmployeeDetail;
+      reason?: string;
+      hrName?: string;
+    }) => {
       const normalizedStatus: "active" | "inactive" =
         String(row.status ?? "").trim().toLowerCase() === "inactive" ? "inactive" : "active";
+
+      const prevDetail = detailOf(row.user_id);
+      const wasInactive = String(prevDetail?.status ?? "").trim().toLowerCase() === "inactive";
+      const cleanReason = (reason ?? "").trim();
+      const cleanHr = (hrName ?? defaultHrName).trim();
+
+      if (normalizedStatus === "inactive" && (!cleanReason || !cleanHr)) {
+        throw new Error("Inactive karne ke liye Reason aur HR Name dono likhna zaroori hai");
+      }
+
       await setEmployeeAccessStatus({
         data: { userId: row.user_id, status: normalizedStatus },
       });
+
+      let nextNotes = row.notes;
+      let nextExitDate = row.exit_date;
+      if (normalizedStatus === "inactive") {
+        const prevAudit = parseLatestDeactivationAudit(prevDetail?.notes);
+        const sameAudit =
+          wasInactive &&
+          prevAudit &&
+          prevAudit.reason === cleanReason &&
+          prevAudit.hrName === cleanHr;
+        if (!sameAudit) {
+          nextNotes = appendAuditToNotes(
+            row.notes,
+            formatDeactivationAuditLine({ reason: cleanReason, hrName: cleanHr }),
+          );
+        }
+        if (!nextExitDate) nextExitDate = todayStr();
+      } else if (wasInactive && cleanHr) {
+        nextNotes = appendAuditToNotes(row.notes, formatReactivationAuditLine({ hrName: cleanHr }));
+      }
+
       const payload = {
         ...row,
         status: normalizedStatus,
+        exit_date: nextExitDate,
+        notes: nextNotes,
         ctc_annual: Number(row.ctc_annual || 0),
       };
       const { error } = await supabase
@@ -358,7 +410,7 @@ function HrPage() {
       if (error) throw error;
     },
     onSuccess: (_d, vars) => {
-      const isInactive = String(vars.status ?? "").trim().toLowerCase() === "inactive";
+      const isInactive = String(vars.row.status ?? "").trim().toLowerCase() === "inactive";
       toast.success(
         isInactive
           ? "Employee deactivated & login blocked"
@@ -372,10 +424,19 @@ function HrPage() {
   });
 
   const removeEmp = useMutation({
-    mutationFn: async (id: string) => removeEmployee({ data: { id } }),
+    mutationFn: async ({ id, reason, hrName }: { id: string; reason: string; hrName: string }) => {
+      if (!reason.trim() || !hrName.trim()) {
+        throw new Error("Remove/Inactive karne ke liye Reason aur HR Name dono likhna zaroori hai");
+      }
+      return removeEmployee({ data: { id, reason: reason.trim(), hrName: hrName.trim() } });
+    },
     onSuccess: () => {
-      toast.success("Employee removed");
+      toast.success("Employee removed & login blocked");
+      setRemoveTarget(null);
+      setRemoveReason("");
+      setRemoveHrName("");
       qc.invalidateQueries({ queryKey: ["hr-workspace"] });
+      qc.invalidateQueries({ queryKey: ["admin-app-users"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -581,6 +642,8 @@ function HrPage() {
               ) : (
                 pagedEmployees.map((p) => {
                   const d = detailOf(p.id);
+                  const isInactive = d?.status?.toLowerCase() === "inactive";
+                  const audit = isInactive ? parseLatestDeactivationAudit(d?.notes) : null;
                   return (
                     <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
                       <div className="min-w-0">
@@ -595,13 +658,19 @@ function HrPage() {
                           Joined {day(d?.date_of_joining)} • CTC {inr(Number(d?.ctc_annual ?? 0))}
                           {d?.pan_no ? ` • PAN ${d.pan_no}` : ""}
                         </p>
+                        {audit ? (
+                          <p className="mt-0.5 truncate text-[11px] text-destructive">
+                            Reason: {audit.reason} • By HR: {audit.hrName}
+                            {audit.at ? ` • ${audit.at}` : ""}
+                          </p>
+                        ) : null}
                       </div>
                       <div className="flex items-center gap-2">
                         <Badge
                           variant={
                             !d
                               ? "secondary"
-                              : d.status?.toLowerCase() === "inactive"
+                              : isInactive
                                 ? "destructive"
                                 : "default"
                           }
@@ -623,9 +692,9 @@ function HrPage() {
                           variant="destructive"
                           disabled={removeEmp.isPending}
                           onClick={() => {
-                            if (window.confirm(`${p.full_name} ko remove kar dein? Iska login aur record delete ho jayega.`)) {
-                              removeEmp.mutate(p.id);
-                            }
+                            setRemoveTarget({ id: p.id, name: p.full_name ?? "Employee" });
+                            setRemoveReason("");
+                            setRemoveHrName(defaultHrName);
                           }}
                         >
                           Remove
@@ -1080,12 +1149,62 @@ function HrPage() {
       <EmployeeDialog
         open={!!editing}
         name={editingName}
+        defaultHrName={defaultHrName}
         value={editing}
         saving={saveDetail.isPending}
         onClose={() => setEditing(null)}
         onChange={setEditing}
-        onSave={() => editing && saveDetail.mutate(editing)}
+        onSave={(reason, hrName) => editing && saveDetail.mutate({ row: editing, reason, hrName })}
       />
+
+      <Dialog open={!!removeTarget} onOpenChange={(o) => (!o ? setRemoveTarget(null) : null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Remove / Deactivate — {removeTarget?.name}</DialogTitle>
+          </DialogHeader>
+          <p className="text-xs text-muted-foreground">
+            Iska login permanently block ho jayega aur account inactive mark hoga. Reason aur HR Name bharna zaroori hai.
+          </p>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label>Deactivation Reason *</Label>
+              <Textarea
+                rows={2}
+                placeholder="e.g. Resigned, Left without notice, Duplicate ID..."
+                value={removeReason}
+                onChange={(e) => setRemoveReason(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>HR Name (Kis HR ne remove kiya) *</Label>
+              <Input
+                placeholder="Enter HR name"
+                value={removeHrName}
+                onChange={(e) => setRemoveHrName(e.target.value)}
+              />
+            </div>
+          </div>
+          <div className="mt-2 flex justify-end gap-2">
+            <Button variant="ghost" disabled={removeEmp.isPending} onClick={() => setRemoveTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={removeEmp.isPending || !removeReason.trim() || !removeHrName.trim()}
+              onClick={() =>
+                removeTarget &&
+                removeEmp.mutate({
+                  id: removeTarget.id,
+                  reason: removeReason,
+                  hrName: removeHrName,
+                })
+              }
+            >
+              {removeEmp.isPending ? "Removing…" : "Confirm Remove & Block Login"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <SalaryDialog
         open={!!salaryFor}
@@ -1129,6 +1248,7 @@ function Field({
 function EmployeeDialog({
   open,
   name,
+  defaultHrName,
   value,
   saving,
   onClose,
@@ -1137,16 +1257,30 @@ function EmployeeDialog({
 }: {
   open: boolean;
   name: string;
+  defaultHrName: string;
   value: EmployeeDetail | null;
   saving: boolean;
   onClose: () => void;
   onChange: (v: EmployeeDetail) => void;
-  onSave: () => void;
+  onSave: (reason: string, hrName: string) => void;
 }) {
+  const [reason, setReason] = useState("");
+  const [hrName, setHrName] = useState("");
+
+  useEffect(() => {
+    if (!open || !value) return;
+    const prev = parseLatestDeactivationAudit(value.notes);
+    const currentlyInactive = String(value.status ?? "").trim().toLowerCase() === "inactive";
+    setReason(currentlyInactive && prev?.reason ? prev.reason : "");
+    setHrName(currentlyInactive && prev?.hrName ? prev.hrName : defaultHrName);
+  }, [open, value?.user_id, defaultHrName]);
+
   if (!value) return null;
   const set = (k: keyof EmployeeDetail, v: string) =>
     onChange({ ...value, [k]: k === "ctc_annual" ? (Number(v) || 0) : v || null } as EmployeeDetail);
   const str = (v: string | number | null) => (v === null || v === undefined ? "" : String(v));
+  const isInactive = String(value.status ?? "").trim().toLowerCase() === "inactive";
+  const missingAudit = isInactive && (!reason.trim() || !hrName.trim());
 
   return (
     <Dialog open={open} onOpenChange={(o) => (!o ? onClose() : null)}>
@@ -1200,6 +1334,32 @@ function EmployeeDialog({
           <Field label="Exit date" type="date" value={str(value.exit_date)} onChange={(v) => set("exit_date", v)} />
         </div>
 
+        {isInactive ? (
+          <div className="space-y-3 rounded-xl border border-destructive/40 bg-destructive/5 p-3">
+            <p className="text-xs font-semibold text-destructive">
+              Deactivation Details (Inactive karne ke liye zaroori)
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label>Deactivation Reason *</Label>
+                <Input
+                  placeholder="e.g. Resigned, Terminated, Left..."
+                  value={reason}
+                  onChange={(e) => setReason(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>HR Name (Kis HR ne inactive kiya) *</Label>
+                <Input
+                  placeholder="Enter HR name"
+                  value={hrName}
+                  onChange={(e) => setHrName(e.target.value)}
+                />
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         <p className="mt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Payroll & statutory</p>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Annual CTC (₹)" type="number" value={str(value.ctc_annual)} onChange={(v) => set("ctc_annual", v)} />
@@ -1220,7 +1380,9 @@ function EmployeeDialog({
 
         <div className="mt-2 flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button disabled={saving} onClick={onSave}>{saving ? "Saving…" : "Save record"}</Button>
+          <Button disabled={saving || missingAudit} onClick={() => onSave(reason, hrName)}>
+            {saving ? "Saving…" : "Save record"}
+          </Button>
         </div>
       </DialogContent>
     </Dialog>
