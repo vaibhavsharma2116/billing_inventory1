@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
+import { AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { findDuplicateRetailers, type DuplicateRetailerMatch } from "@/lib/retailer-check.functions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -54,7 +56,10 @@ export function UserManager({ createOnly = false }: { createOnly?: boolean } = {
   const setManagerFn = useServerFn(setUserManager);
   const setRolesFn = useServerFn(setUserRoles);
   const setMappingFn = useServerFn(setUserMapping);
+  const checkDupRetailers = useServerFn(findDuplicateRetailers);
   const [openRoles, setOpenRoles] = useState<string | null>(null);
+  const [outletSearch, setOutletSearch] = useState("");
+  const [baDupMatches, setBaDupMatches] = useState<DuplicateRetailerMatch[]>([]);
 
 
 
@@ -64,14 +69,22 @@ export function UserManager({ createOnly = false }: { createOnly?: boolean } = {
     fullName: "",
     phone: "",
     role: "salesman",
+    retailerId: "",
     shopName: "",
+    shopCity: "",
+    shopDistributorId: "",
     orgName: "",
     distributorId: "",
     csaId: "",
     depotId: "",
     reportsTo: "",
   });
-  const set = (k: keyof typeof form, v: string) => setForm((f) => ({ ...f, [k]: v }));
+  const set = (k: keyof typeof form, v: string) => {
+    setForm((f) => ({ ...f, [k]: v }));
+    if (k === "shopName" || k === "retailerId" || k === "role") {
+      setBaDupMatches([]);
+    }
+  };
 
   const { data: users, isLoading } = useQuery({
     queryKey: ["admin-app-users"],
@@ -81,29 +94,61 @@ export function UserManager({ createOnly = false }: { createOnly?: boolean } = {
   const { data: network } = useQuery({
     queryKey: ["admin-network-options"],
     queryFn: async () => {
-      const [d, c, dep] = await Promise.all([
+      const [d, c, dep, ret] = await Promise.all([
         supabase.from("distributors").select("id, name").order("name"),
         supabase.from("csas").select("id, name").order("name"),
         supabase.from("depots").select("id, name").order("name"),
+        supabase.from("retailers").select("id, name, city, area, distributors(name)").order("name").limit(2000),
       ]);
       return {
         distributors: d.data ?? [],
         csas: c.data ?? [],
         depots: dep.data ?? [],
+        retailers: (ret.data ?? []) as Array<{
+          id: string;
+          name: string;
+          city: string | null;
+          area: string | null;
+          distributors: { name: string } | null;
+        }>,
       };
     },
   });
 
+  const filteredRetailers = useMemo(() => {
+    const listRets = network?.retailers ?? [];
+    const q = outletSearch.trim().toLowerCase();
+    if (!q) return listRets;
+    return listRets.filter(
+      (r) =>
+        r.name.toLowerCase().includes(q) ||
+        (r.city ?? "").toLowerCase().includes(q) ||
+        (r.area ?? "").toLowerCase().includes(q) ||
+        (r.distributors?.name ?? "").toLowerCase().includes(q),
+    );
+  }, [network?.retailers, outletSearch]);
+
   const createUser = useMutation({
-    mutationFn: async () =>
-      create({
+    mutationFn: async (allowDuplicateStore?: boolean) => {
+      if (form.role === "ba" && !form.retailerId && form.shopName.trim() && !allowDuplicateStore) {
+        const matches = await checkDupRetailers({ data: { name: form.shopName.trim(), phone: null } });
+        if (matches.length > 0) {
+          setBaDupMatches(matches);
+          return "duplicate_warning" as const;
+        }
+      }
+      return create({
         data: {
           email: form.email.trim(),
           password: form.password,
           fullName: form.fullName.trim(),
           phone: form.phone.trim() || null,
           role: form.role as "salesman",
-          shopName: form.role === "ba" ? form.shopName.trim() || null : null,
+          retailerId: form.role === "ba" && form.retailerId ? form.retailerId : null,
+          shopName: form.role === "ba" && !form.retailerId ? form.shopName.trim() || null : null,
+          shopCity: form.role === "ba" && !form.retailerId ? form.shopCity.trim() || null : null,
+          shopDistributorId:
+            form.role === "ba" && !form.retailerId ? form.shopDistributorId || null : null,
           orgName:
             form.role === "distributor" || form.role === "csa" ? form.orgName.trim() || null : null,
           distributorId: form.distributorId || null,
@@ -111,8 +156,10 @@ export function UserManager({ createOnly = false }: { createOnly?: boolean } = {
           depotId: form.depotId || null,
           reportsTo: form.reportsTo || null,
         },
-      }),
-    onSuccess: () => {
+      });
+    },
+    onSuccess: (res) => {
+      if (res === "duplicate_warning") return;
       toast.success("User profile created. They can sign in with these credentials.");
       setForm({
         email: "",
@@ -120,14 +167,20 @@ export function UserManager({ createOnly = false }: { createOnly?: boolean } = {
         fullName: "",
         phone: "",
         role: "salesman",
+        retailerId: "",
         shopName: "",
+        shopCity: "",
+        shopDistributorId: "",
         orgName: "",
         distributorId: "",
         csaId: "",
         depotId: "",
         reportsTo: "",
       });
+      setOutletSearch("");
+      setBaDupMatches([]);
       qc.invalidateQueries({ queryKey: ["admin-app-users"] });
+      qc.invalidateQueries({ queryKey: ["admin-network-options"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -192,7 +245,7 @@ export function UserManager({ createOnly = false }: { createOnly?: boolean } = {
     form.email.trim() &&
     form.password.length >= 6 &&
     form.fullName.trim() &&
-    (form.role !== "ba" || form.shopName.trim()) &&
+    (form.role !== "ba" || !!form.retailerId || (!!form.shopName.trim() && !!form.shopCity.trim() && !!form.shopDistributorId)) &&
     (form.role !== "distributor" || form.distributorId || form.orgName.trim()) &&
     (form.role !== "csa" || form.csaId || form.orgName.trim());
 
@@ -224,7 +277,84 @@ export function UserManager({ createOnly = false }: { createOnly?: boolean } = {
           </div>
 
           {form.role === "ba" ? (
-            <FormField label="Shop / outlet name" value={form.shopName} onChange={(v) => set("shopName", v)} />
+            <div className="sm:col-span-2 rounded-xl border border-border/60 bg-muted/20 p-3 space-y-3">
+              <div className="space-y-1.5">
+                <Label>Select existing retail outlet (Recommended — duplicate se bachne ke liye)</Label>
+                <Input
+                  placeholder="Outlet search karein (naam, city ya distributor)..."
+                  value={outletSearch}
+                  onChange={(e) => setOutletSearch(e.target.value)}
+                />
+                <Select
+                  value={form.retailerId || "__new__"}
+                  onValueChange={(v) => set("retailerId", v === "__new__" ? "" : v)}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Existing outlet select karein ya naya banayein" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__new__">+ Naya retail outlet banayein (niche details bharein)</SelectItem>
+                    {filteredRetailers.slice(0, 100).map((r) => (
+                      <SelectItem key={r.id} value={r.id}>
+                        {r.name}
+                        {r.city ? ` · ${r.city}` : ""}
+                        {r.distributors?.name ? ` (${r.distributors.name})` : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              {!form.retailerId ? (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <FormField label="New shop / outlet name *" value={form.shopName} onChange={(v) => set("shopName", v)} />
+                  <FormField label="Outlet city *" value={form.shopCity} onChange={(v) => set("shopCity", v)} />
+                  <MapField
+                    label="Outlet distributor *"
+                    value={form.shopDistributorId}
+                    onChange={(v) => set("shopDistributorId", v)}
+                    options={network?.distributors ?? []}
+                  />
+                </div>
+              ) : null}
+              {baDupMatches.length > 0 ? (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs space-y-1.5">
+                  <div className="flex items-start gap-2 font-semibold text-amber-800 dark:text-amber-300">
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                    <span>Ye store pehle se maujood hai — upar list se select karein ya confirm karein:</span>
+                  </div>
+                  <div className="space-y-1 pl-6">
+                    {baDupMatches.map((m) => (
+                      <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 rounded bg-background/80 px-2 py-1 text-[11px]">
+                        <span>
+                          <b>{m.name}</b> · {[m.city, m.area].filter(Boolean).join(", ") || "No city"}
+                          {m.distributorName ? ` · ${m.distributorName}` : ""}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-6 text-[11px]"
+                          onClick={() => set("retailerId", m.id)}
+                        >
+                          Use This Store
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex justify-end pt-1">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="destructive"
+                      disabled={createUser.isPending}
+                      onClick={() => createUser.mutate(true)}
+                    >
+                      Phir bhi naya banakar create karein
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
           ) : null}
 
           {form.role === "salesman" || form.role === "distributor" ? (
@@ -284,7 +414,7 @@ export function UserManager({ createOnly = false }: { createOnly?: boolean } = {
         <Button
           className="mt-4"
           disabled={!canSubmit || createUser.isPending}
-          onClick={() => createUser.mutate()}
+          onClick={() => createUser.mutate(false)}
         >
           {createUser.isPending ? "Creating…" : "Create login"}
         </Button>

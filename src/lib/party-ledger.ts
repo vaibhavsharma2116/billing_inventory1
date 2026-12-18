@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { fetchDistributorCsaLinks, isDistributorMappedToCsa } from "@/lib/distributor-csa";
 
 export type PartyType = "retailer" | "distributor" | "csa";
 
@@ -45,28 +46,37 @@ const dstr = (v: unknown) => new Date(String(v)).toLocaleDateString("en-IN");
  *  When csaId is provided, only distributors mapped to that CSA are returned.
  *  When depotId is provided, only CSAs of that depot and their distributors/retailers. */
 export async function fetchParties(csaId?: string | null, depotId?: string | null): Promise<PartySummary[]> {
-  let distributorsQuery = csaId
-    ? supabase.from("distributors").select("id, name, city, state, outstanding, csa_id").eq("csa_id", csaId)
-    : supabase.from("distributors").select("id, name, city, state, outstanding, csa_id");
-
+  let depotCsaIds: Set<string> | null = null;
   if (!csaId && depotId) {
     const { data: depotCsas } = await supabase.from("csas").select("id").eq("depot_id", depotId);
-    const csaIds = (depotCsas ?? []).map((c) => c.id);
-    if (csaIds.length === 0) return [];
-    distributorsQuery = supabase
-      .from("distributors")
-      .select("id, name, city, state, outstanding, csa_id")
-      .in("csa_id", csaIds);
+    depotCsaIds = new Set((depotCsas ?? []).map((c) => c.id));
+    if (depotCsaIds.size === 0) return [];
   }
 
-  const [retailers, distributors, csas, invoices, collections] = await Promise.all([
+  const [retailers, distributors, csas, invoices, collections, csaPaymentsRes, linkRes] = await Promise.all([
     supabase.from("retailers").select("id, name, city, outstanding, distributor_id"),
-    distributorsQuery,
+    supabase.from("distributors").select("id, name, city, state, outstanding, csa_id"),
     (!csaId && depotId) ? supabase.from("csas").select("id, name, city, state, depot_id").eq("depot_id", depotId) : Promise.resolve({ data: [] }),
     supabase.from("invoices").select("net_amount, orders(retailer_id, distributor_id, csa_id)"),
     // @ts-ignore - The original code expects distributor_id and csa_id here even though schema lacks them
     supabase.from("collections").select("amount, retailer_id, distributor_id, csa_id").eq("status", "approved") as any,
+    csaId
+      ? supabase.from("csa_payments").select("amount, distributor_id, csa_id").eq("status", "approved").eq("csa_id", csaId)
+      : Promise.resolve({ data: [] as { amount: number; distributor_id: string; csa_id: string }[] }),
+    fetchDistributorCsaLinks(),
   ]);
+
+  const allDistributors = distributors.data ?? [];
+  const scopedDistributors = csaId
+    ? allDistributors.filter((d) => isDistributorMappedToCsa(d, csaId, linkRes.links))
+    : depotCsaIds
+      ? allDistributors.filter((d) => {
+          for (const cid of depotCsaIds!) {
+            if (isDistributorMappedToCsa(d, cid, linkRes.links)) return true;
+          }
+          return false;
+        })
+      : allDistributors;
 
   const billed = new Map<string, number>();
   for (const i of invoices.data ?? []) {
@@ -76,22 +86,30 @@ export async function fetchParties(csaId?: string | null, depotId?: string | nul
     if (o?.retailer_id) {
       billed.set(o.retailer_id, (billed.get(o.retailer_id) ?? 0) + Number(i.net_amount));
     } else if (o?.distributor_id) {
+      if (csaId && o.csa_id !== csaId) continue;
       billed.set(o.distributor_id, (billed.get(o.distributor_id) ?? 0) + Number(i.net_amount));
     } else if (o?.csa_id) {
       billed.set(o.csa_id, (billed.get(o.csa_id) ?? 0) + Number(i.net_amount));
     }
   }
   const received = new Map<string, number>();
-  for (const c of collections.data ?? []) {
-    const cAny = c as any;
-    const id = cAny.retailer_id || cAny.distributor_id || cAny.csa_id;
-    if (!id) continue;
-    received.set(id, (received.get(id) ?? 0) + Number(c.amount));
+  if (csaId) {
+    for (const p of csaPaymentsRes.data ?? []) {
+      if (!p.distributor_id) continue;
+      received.set(p.distributor_id, (received.get(p.distributor_id) ?? 0) + Number(p.amount));
+    }
+  } else {
+    for (const c of collections.data ?? []) {
+      const cAny = c as any;
+      const id = cAny.retailer_id || cAny.distributor_id || cAny.csa_id;
+      if (!id) continue;
+      received.set(id, (received.get(id) ?? 0) + Number(c.amount));
+    }
   }
 
   const rows: PartySummary[] = [];
   const scopedDistributorIds = depotId
-    ? new Set((distributors.data ?? []).map((x) => x.id))
+    ? new Set(scopedDistributors.map((x) => x.id))
     : null;
   for (const r of retailers.data ?? []) {
     if (scopedDistributorIds && (!r.distributor_id || !scopedDistributorIds.has(r.distributor_id))) continue;
@@ -107,9 +125,10 @@ export async function fetchParties(csaId?: string | null, depotId?: string | nul
       balance: b - p || Number(r.outstanding ?? 0),
     });
   }
-  for (const d of distributors.data ?? []) {
+  for (const d of scopedDistributors) {
     const b = billed.get(d.id) ?? 0;
     const p = received.get(d.id) ?? 0;
+    const fallbackOut = !csaId || d.csa_id === csaId ? Number(d.outstanding ?? 0) : 0;
     rows.push({
       id: d.id,
       type: "distributor",
@@ -117,7 +136,7 @@ export async function fetchParties(csaId?: string | null, depotId?: string | nul
       area: [d.city, d.state].filter(Boolean).join(", ") || "—",
       billed: b,
       received: p,
-      balance: b - p || Number(d.outstanding ?? 0),
+      balance: b - p || fallbackOut,
     });
   }
   for (const c of csas.data ?? []) {
@@ -144,16 +163,18 @@ export async function fetchPartyLedger(
   csaId?: string | null,
   depotId?: string | null,
 ): Promise<PartyLedger> {
-  const partyRes =
+  const [partyRes, linkRes] = await Promise.all([
     type === "retailer"
-      ? await supabase.from("retailers").select("id, name, city, credit_limit, distributor_id").eq("id", id).maybeSingle()
+      ? supabase.from("retailers").select("id, name, city, credit_limit, distributor_id").eq("id", id).maybeSingle()
       : type === "distributor"
-      ? await supabase.from("distributors").select("id, name, city, state, csa_id").eq("id", id).maybeSingle()
-      : await supabase.from("csas").select("id, name, city, state, depot_id").eq("id", id).maybeSingle();
+      ? supabase.from("distributors").select("id, name, city, state, csa_id").eq("id", id).maybeSingle()
+      : supabase.from("csas").select("id, name, city, state, depot_id").eq("id", id).maybeSingle(),
+    fetchDistributorCsaLinks(),
+  ]);
 
   if (type === "distributor" && csaId) {
-    const d = partyRes.data as { csa_id?: string | null } | null;
-    if (d?.csa_id !== csaId) {
+    const d = partyRes.data as { id: string; csa_id?: string | null } | null;
+    if (!d || !isDistributorMappedToCsa(d, csaId, linkRes.links)) {
       throw new Error("This distributor is not mapped to your CSA.");
     }
   }
@@ -167,8 +188,9 @@ export async function fetchPartyLedger(
         throw new Error("This CSA is not mapped to your depot.");
       }
     } else if (type === "distributor") {
-      const d = partyRes.data as { csa_id?: string | null } | null;
-      if (!d?.csa_id || !csaIds.has(d.csa_id)) {
+      const d = partyRes.data as { id: string; csa_id?: string | null } | null;
+      const mappedToDepot = !!d && Array.from(csaIds).some((cid) => isDistributorMappedToCsa(d, cid, linkRes.links));
+      if (!mappedToDepot) {
         throw new Error("This distributor is not mapped to your depot.");
       }
     } else {
@@ -176,10 +198,12 @@ export async function fetchPartyLedger(
       if (r?.distributor_id) {
         const { data: dist } = await supabase
           .from("distributors")
-          .select("csa_id")
+          .select("id, csa_id")
           .eq("id", r.distributor_id)
           .maybeSingle();
-        if (!dist?.csa_id || !csaIds.has(dist.csa_id)) {
+        const mappedToDepot =
+          !!dist && Array.from(csaIds).some((cid) => isDistributorMappedToCsa(dist, cid, linkRes.links));
+        if (!mappedToDepot) {
           throw new Error("This retailer is not mapped to your depot.");
         }
       }
@@ -193,7 +217,10 @@ export async function fetchPartyLedger(
     .eq(invCol, id)
     .order("created_at", { ascending: true });
   // Distributor ledger shows only its own primary billing, never retailer sales routed through it.
-  if (type === "distributor") invQuery = invQuery.is("orders.retailer_id", null);
+  if (type === "distributor") {
+    invQuery = invQuery.is("orders.retailer_id", null);
+    if (csaId) invQuery = invQuery.eq("orders.csa_id", csaId);
+  }
   // CSA ledger shows only its own depot billing, never distributor sales routed through it.
   if (type === "csa") invQuery = invQuery.is("orders.retailer_id", null).is("orders.distributor_id", null);
 
@@ -201,12 +228,20 @@ export async function fetchPartyLedger(
 
   const [invoices, collections] = await Promise.all([
     invQuery,
-    supabase
-      .from("collections")
-      .select("id, amount, mode, reference, created_at")
-      .eq(colField as any, id)
-      .eq("status", "approved")
-      .order("created_at", { ascending: true }),
+    type === "distributor" && csaId
+      ? supabase
+          .from("csa_payments")
+          .select("id, amount, mode, reference, created_at")
+          .eq("distributor_id", id)
+          .eq("csa_id", csaId)
+          .eq("status", "approved")
+          .order("created_at", { ascending: true })
+      : supabase
+          .from("collections")
+          .select("id, amount, mode, reference, created_at")
+          .eq(colField as any, id)
+          .eq("status", "approved")
+          .order("created_at", { ascending: true }),
   ]);
 
   const p = partyRes.data as

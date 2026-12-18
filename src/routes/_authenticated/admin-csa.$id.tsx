@@ -39,7 +39,7 @@ function AdminCsaDetailPage() {
   const totalBilling = orders.filter((o) => o.status !== "rejected").reduce((s, o) => s + num(o.total_amount), 0);
   const stockValue = stock.reduce((s, x) => s + (num(x.physical_qty) - num(x.reserved_qty)) * num((x.products as { ptr: number } | null)?.ptr), 0);
   const received = payments.filter((p) => p.status === "approved").reduce((s, p) => s + num(p.amount), 0);
-  const outstanding = distributors.reduce((s, x) => s + num(x.outstanding), 0);
+  const outstanding = distributors.reduce((s, x) => s + num(x.csaBalance), 0);
 
   const exportPdf = () => {
     if (!csa) return;
@@ -57,8 +57,12 @@ function AdminCsaDetailPage() {
       tables: [
         {
           title: "Mapped Distributors",
-          head: ["Distributor", "City / Contact", "Outstanding"],
-          rows: distributors.map((x) => [x.name, `${x.city ?? "—"}, ${x.state ?? "—"}${x.phone ? ` • ${x.phone}` : ""}`, inr(x.outstanding)]),
+          head: ["Distributor", "City / Contact / Mapping", "CSA Balance"],
+          rows: distributors.map((x) => [
+            x.name,
+            `${x.city ?? "—"}, ${x.state ?? "—"}${x.phone ? ` • ${x.phone}` : ""} • ${x.isPrimary ? "Primary CSA" : "Secondary CSA"}`,
+            inr(x.csaBalance),
+          ]),
           align: ["left", "left", "right"],
         },
         {
@@ -152,12 +156,17 @@ function AdminCsaDetailPage() {
             {distributors.map((x) => (
               <div key={x.id} className="flex items-center justify-between gap-3 p-3 text-sm">
                 <div className="min-w-0 flex-1">
-                  <p className="font-medium">{x.name}</p>
+                  <p className="font-medium">
+                    {x.name}{" "}
+                    <span className="ml-1 text-[10px] font-normal text-muted-foreground">
+                      ({x.isPrimary ? "Primary" : "Secondary"})
+                    </span>
+                  </p>
                   <p className="text-[11px] text-muted-foreground">
                     {x.city ?? "—"}, {x.state ?? "—"}{x.phone ? ` • ${x.phone}` : ""}{x.email ? ` • ${x.email}` : ""}
                   </p>
                 </div>
-                <span className="w-32 shrink-0 text-right font-semibold tabular-nums">{inr(x.outstanding)}</span>
+                <span className="w-32 shrink-0 text-right font-semibold tabular-nums">{inr(x.csaBalance)}</span>
               </div>
             ))}
           </div>

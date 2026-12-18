@@ -1,8 +1,9 @@
 import { supabase } from "@/integrations/supabase/client";
+import { buildDistributorCsaMap, fetchDistributorCsaLinks } from "@/lib/distributor-csa";
 
 /** Fetch full drill-down profile, network, stock, orders, deliveries, payments, and claims for one distributor. */
 export async function fetchDistributorDetail(distributorId: string) {
-  const [distRes, retailersRes, stockRes, ordersRes, deliveriesRes, csaPaymentsRes, claimsRes] =
+  const [distRes, retailersRes, stockRes, ordersRes, deliveriesRes, csaPaymentsRes, claimsRes, csasRes, linkRes] =
     await Promise.all([
       supabase.from("distributors").select("*, csas(name, city)").eq("id", distributorId).maybeSingle(),
       supabase
@@ -34,7 +35,18 @@ export async function fetchDistributorDetail(distributorId: string) {
         .select("id, claim_amount, extra_margin, display_amount, approved_amount, invoice_no, status, created_at, retailers(name)")
         .eq("distributor_id", distributorId)
         .order("created_at", { ascending: false }),
+      supabase.from("csas").select("id, name, city").order("name"),
+      fetchDistributorCsaLinks(),
     ]);
+
+  const mappedCsaIds = distRes.data
+    ? (buildDistributorCsaMap([distRes.data], linkRes.links).get(distRes.data.id) ??
+        (distRes.data.csa_id ? [distRes.data.csa_id] : []))
+    : [];
+  const csaById = new Map((csasRes.data ?? []).map((c) => [c.id, c]));
+  const mappedCsas = mappedCsaIds
+    .map((cid) => csaById.get(cid))
+    .filter((c): c is { id: string; name: string; city: string | null } => Boolean(c));
 
   const retailers = retailersRes.data ?? [];
   const retailerIds = retailers.map((r) => r.id);
@@ -78,6 +90,7 @@ export async function fetchDistributorDetail(distributorId: string) {
 
   return {
     distributor: distRes.data,
+    mappedCsas,
     retailers,
     stock: stockRes.data ?? [],
     orders,

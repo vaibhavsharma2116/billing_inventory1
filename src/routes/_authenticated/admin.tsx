@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { compactInr, inr } from "@/lib/sfa";
 import { CompanyDirectory } from "@/components/sfa/CompanyDirectory";
 import { PartyManager } from "@/components/sfa/PartyManager";
+import { ManagerAssignments } from "@/components/sfa/ManagerAssignments";
 import { RetailerMapping } from "@/components/sfa/RetailerMapping";
 import { ProductManager } from "@/components/sfa/ProductManager";
 import { CompanyOrders } from "@/components/sfa/CompanyOrders";
@@ -288,7 +289,10 @@ function AdminPage() {
 
 
         <TabsContent value="parties">
-          <PartyManager />
+          <div className="space-y-4">
+            <PartyManager />
+            <ManagerAssignments />
+          </div>
         </TabsContent>
 
         <TabsContent value="outlets">

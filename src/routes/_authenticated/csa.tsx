@@ -17,6 +17,7 @@ import { fetchParties } from "@/lib/party-ledger";
 import { MarginBudget } from "@/components/sfa/MarginBudget";
 import { useMe } from "@/hooks/useAuth";
 import { receiveDeliveryServerFn } from "@/lib/delivery-receive.functions";
+import { computeCsaDistributorBalance, fetchDistributorCsaLinks, isDistributorMappedToCsa } from "@/lib/distributor-csa";
 
 export const Route = createFileRoute("/_authenticated/csa")({
   head: () => ({
@@ -46,13 +47,15 @@ function CsaPage() {
   const myCsaId = (me?.profile?.csa_id as string | null) ?? null;
 
   const { data: payments } = useQuery({
-    queryKey: ["csa-payments"],
+    queryKey: ["csa-payments", myCsaId],
     queryFn: async () => {
-      const { data } = await supabase
+      let q = supabase
         .from("csa_payments")
         .select("*, distributors(name, city, outstanding)")
         .order("created_at", { ascending: false })
         .limit(100);
+      if (myCsaId) q = q.eq("csa_id", myCsaId);
+      const { data } = await q;
       return data ?? [];
     },
   });
@@ -125,15 +128,18 @@ function CsaPage() {
   const { data } = useQuery({
     queryKey: ["csa-panel", myCsaId],
     queryFn: async () => {
-      const [orders, stock, distributors, products, csas, invoices, depotOrders] =
+      let ordersQ = supabase
+        .from("orders")
+        .select(
+          "*, distributors(*), order_items(id, qty, free_qty, rate, product_id, products(name, sku, hsn, mrp))",
+        )
+        .eq("kind", "primary")
+        .order("created_at", { ascending: false });
+      if (myCsaId) ordersQ = ordersQ.eq("csa_id", myCsaId);
+
+      const [orders, stock, distributors, products, csas, invoices, depotOrders, linkRes] =
         await Promise.all([
-          supabase
-            .from("orders")
-            .select(
-              "*, distributors(*), order_items(id, qty, free_qty, rate, product_id, products(name, sku, hsn, mrp))",
-            )
-            .eq("kind", "primary")
-            .order("created_at", { ascending: false }),
+          ordersQ,
           myCsaId
             ? supabase
                 .from("csa_stock")
@@ -156,6 +162,7 @@ function CsaPage() {
             )
             .eq("kind", "depot")
             .order("created_at", { ascending: false }),
+          fetchDistributorCsaLinks(),
         ]);
       const allInvoices = invoices.data ?? [];
       const invoiceOrder = (i: { orders: unknown }) =>
@@ -164,11 +171,15 @@ function CsaPage() {
         orders: orders.data ?? [],
         stock: stock.data ?? [],
         distributors: (distributors.data ?? []).filter(
-          (d) => !myCsaId || (d.csa_id as string | null) === myCsaId,
+          (d) => !myCsaId || isDistributorMappedToCsa(d, myCsaId, linkRes.links),
         ),
         products: products.data ?? [],
         csas: csas.data ?? [],
-        invoices: allInvoices.filter((i) => invoiceOrder(i)?.kind === "primary"),
+        invoices: allInvoices.filter(
+          (i) =>
+            invoiceOrder(i)?.kind === "primary" &&
+            (!myCsaId || invoiceOrder(i)?.csa_id === myCsaId),
+        ),
         purchaseInvoices: allInvoices.filter(
           (i) =>
             invoiceOrder(i)?.kind === "depot" && (!myCsaId || invoiceOrder(i)?.csa_id === myCsaId),
@@ -198,7 +209,31 @@ function CsaPage() {
     (s, r) => s + r.physical_qty * Number((r.products as { pts: number } | null)?.pts ?? 0),
     0,
   );
-  const outstanding = (data?.distributors ?? []).reduce((s, d) => s + Number(d.outstanding), 0);
+  const billedByDist = new Map<string, number>();
+  for (const o of orders) {
+    if (o.status === "rejected" || !o.distributor_id) continue;
+    billedByDist.set(o.distributor_id, (billedByDist.get(o.distributor_id) ?? 0) + Number(o.total_amount ?? 0));
+  }
+  const paidByDist = new Map<string, number>();
+  for (const p of payments ?? []) {
+    if (p.status !== "approved" || !p.distributor_id) continue;
+    paidByDist.set(p.distributor_id, (paidByDist.get(p.distributor_id) ?? 0) + Number(p.amount ?? 0));
+  }
+  const outstanding = myCsaId
+    ? (data?.distributors ?? []).reduce(
+        (s, d) =>
+          s +
+          computeCsaDistributorBalance({
+            distributorId: d.id,
+            csaId: myCsaId,
+            primaryCsaId: (d.csa_id as string | null) ?? null,
+            distributorOutstanding: Number(d.outstanding),
+            billedByDist,
+            paidByDist,
+          }),
+        0,
+      )
+    : (data?.distributors ?? []).reduce((s, d) => s + Number(d.outstanding), 0);
 
   const filteredStock = (() => {
     const q = stockSearch.trim().toLowerCase();

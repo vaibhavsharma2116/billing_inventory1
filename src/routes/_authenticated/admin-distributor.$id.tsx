@@ -38,6 +38,7 @@ function AdminDistributorDetailPage() {
   });
 
   const dist = data?.distributor;
+  const mappedCsas = data?.mappedCsas ?? [];
   const retailers = data?.retailers ?? [];
   const stock = data?.stock ?? [];
   const orders = data?.orders ?? [];
@@ -156,11 +157,16 @@ function AdminDistributorDetailPage() {
   }
 
   const csaInfo = dist.csas as { name: string; city: string | null } | null;
+  const csaSubtitle = mappedCsas.length > 0
+    ? mappedCsas.map((c) => c.name).join(", ") + " CSA • "
+    : csaInfo
+      ? `${csaInfo.name} CSA • `
+      : "";
 
   return (
     <Shell
       title={dist.name}
-      subtitle={`${csaInfo ? `${csaInfo.name} CSA • ` : ""}${dist.city ?? "—"}, ${dist.state ?? "—"}`}
+      subtitle={`${csaSubtitle}${dist.city ?? "—"}, ${dist.state ?? "—"}`}
     >
       <div className="flex flex-wrap items-center gap-2">
         <Button asChild size="sm" variant="outline">
@@ -181,8 +187,23 @@ function AdminDistributorDetailPage() {
           <p><span className="text-muted-foreground">Email:</span> {dist.email ?? "—"}</p>
           <p><span className="text-muted-foreground">GSTIN:</span> {dist.gstin ?? "—"}</p>
           <p>
-            <span className="text-muted-foreground">Mapped CSA:</span>{" "}
-            {dist.csa_id && csaInfo ? (
+            <span className="text-muted-foreground">Mapped CSA(s):</span>{" "}
+            {mappedCsas.length > 0 ? (
+              <span className="inline-flex flex-wrap gap-1.5">
+                {mappedCsas.map((c) => (
+                  <Link
+                    key={c.id}
+                    to="/admin-csa/$id"
+                    params={{ id: c.id }}
+                    className="inline-flex items-center rounded bg-muted px-2 py-0.5 text-xs font-medium text-primary hover:underline"
+                  >
+                    {c.name}
+                    {c.city ? ` (${c.city})` : ""}
+                    {mappedCsas.length > 1 && c.id === dist.csa_id ? " • Primary" : ""}
+                  </Link>
+                ))}
+              </span>
+            ) : dist.csa_id && csaInfo ? (
               <Link to="/admin-csa/$id" params={{ id: dist.csa_id }} className="font-medium text-primary hover:underline">
                 {csaInfo.name}{csaInfo.city ? ` (${csaInfo.city})` : ""}
               </Link>

@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
+import { AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useMe } from "@/hooks/useAuth";
 import { useMappedDistributors } from "@/hooks/useMappedDistributors";
+import { findDuplicateRetailers, type DuplicateRetailerMatch } from "@/lib/retailer-check.functions";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -46,25 +49,49 @@ const RETAILER_TYPES = [
 export function AddRetailerDialog({ invalidateKeys = [] }: { invalidateKeys?: string[] }) {
   const { data: me } = useMe();
   const qc = useQueryClient();
+  const checkDuplicates = useServerFn(findDuplicateRetailers);
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<Form>(empty);
   const [retailerType, setRetailerType] = useState<string>("no_ba");
   const [distributorId, setDistributorId] = useState<string | null>(null);
+  const [duplicateMatches, setDuplicateMatches] = useState<DuplicateRetailerMatch[]>([]);
+  const [checkingDup, setCheckingDup] = useState(false);
 
   const { data: distributors = [] } = useMappedDistributors(open);
 
 
   const effectiveDistributorId = distributorId ?? me?.profile?.distributor_id ?? null;
 
-  const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement>) =>
-    setForm((f) => ({ ...f, [k]: e.target.value }));
+  const set = (k: keyof Form) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const val = e.target.value;
+    setForm((f) => ({ ...f, [k]: val }));
+    if (k === "name" || k === "phone") {
+      setDuplicateMatches([]);
+    }
+  };
 
   const save = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (allowDuplicate?: boolean) => {
       const userId = me?.profile?.id;
       if (!userId) throw new Error("Login required");
       if (!form.name.trim()) throw new Error("Shop name is required");
       if (!effectiveDistributorId) throw new Error("Please select a distributor");
+
+      if (!allowDuplicate) {
+        setCheckingDup(true);
+        try {
+          const matches = await checkDuplicates({
+            data: { name: form.name.trim(), phone: form.phone.trim() || null },
+          });
+          if (matches.length > 0) {
+            setDuplicateMatches(matches);
+            return "duplicate_warning" as const;
+          }
+        } finally {
+          setCheckingDup(false);
+        }
+      }
+
       const { error } = await supabase.from("retailers").insert({
         name: form.name.trim(),
         owner_name: form.owner_name.trim() || null,
@@ -84,12 +111,15 @@ export function AddRetailerDialog({ invalidateKeys = [] }: { invalidateKeys?: st
         created_by: userId,
       } as any);
       if (error) throw error;
+      return "saved" as const;
     },
-    onSuccess: () => {
+    onSuccess: (status) => {
+      if (status === "duplicate_warning") return;
       toast.success("Retailer added and mapped to distributor");
       setForm(empty);
       setRetailerType("no_ba");
       setDistributorId(null);
+      setDuplicateMatches([]);
       setOpen(false);
       const keys = invalidateKeys.length ? invalidateKeys : ["salesman-day", "order-booking"];
       keys.forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
@@ -98,7 +128,13 @@ export function AddRetailerDialog({ invalidateKeys = [] }: { invalidateKeys?: st
   });
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) setDuplicateMatches([]);
+      }}
+    >
       <DialogTrigger asChild>
         <Button size="sm" variant="outline">
           + Add Retailer
@@ -210,9 +246,45 @@ export function AddRetailerDialog({ invalidateKeys = [] }: { invalidateKeys?: st
             </p>
           </div>
         </div>
+        {duplicateMatches.length > 0 ? (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs space-y-2">
+            <div className="flex items-start gap-2 font-semibold text-amber-800 dark:text-amber-300">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+              <span>
+                Ye dukaan ({duplicateMatches.length} match) pehle se system me maujood hai. Agar same dukaan hai to naya na banayein!
+              </span>
+            </div>
+            <div className="space-y-1 pl-6">
+              {duplicateMatches.map((m) => (
+                <div key={m.id} className="rounded-md bg-background/80 px-2.5 py-1.5 text-[11px]">
+                  <p className="font-medium text-foreground">{m.name}</p>
+                  <p className="text-muted-foreground">
+                    {[m.city, m.area, m.pincode].filter(Boolean).join(", ") || "Location blank"}
+                    {m.distributorName ? ` • Dist: ${m.distributorName}` : " • No distributor"}
+                    {m.phone ? ` • Ph: ${m.phone}` : ""}
+                  </p>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
+              <Button type="button" size="sm" variant="outline" onClick={() => setDuplicateMatches([])}>
+                Naam / Phone Badlein
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                disabled={save.isPending}
+                onClick={() => save.mutate(true)}
+              >
+                {save.isPending ? "Saving..." : "Phir bhi naya store banayein"}
+              </Button>
+            </div>
+          </div>
+        ) : null}
         <DialogFooter>
-          <Button onClick={() => save.mutate()} disabled={save.isPending}>
-            {save.isPending ? "Saving..." : "Save retailer"}
+          <Button onClick={() => save.mutate(false)} disabled={save.isPending || checkingDup}>
+            {checkingDup ? "Checking..." : save.isPending ? "Saving..." : "Save retailer"}
           </Button>
         </DialogFooter>
       </DialogContent>

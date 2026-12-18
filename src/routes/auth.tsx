@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { Eye, EyeOff } from "lucide-react";
@@ -25,6 +25,18 @@ function AuthPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    try {
+      const notice = window.sessionStorage.getItem("poppik.authNotice");
+      if (notice) {
+        window.sessionStorage.removeItem("poppik.authNotice");
+        toast.error(notice);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   const signIn = async () => {
     setBusy(true);

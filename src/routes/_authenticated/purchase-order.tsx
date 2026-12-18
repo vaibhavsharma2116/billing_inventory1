@@ -11,6 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { inr, exactInr } from "@/lib/sfa";
+import { buildDistributorCsaMap, fetchDistributorCsaLinks } from "@/lib/distributor-csa";
 
 export const Route = createFileRoute("/_authenticated/purchase-order")({
   head: () => ({
@@ -37,22 +38,44 @@ function PurchaseOrderPage() {
   const { data: masters } = useQuery({
     queryKey: ["po-masters"],
     queryFn: async () => {
-      const [csas, distributors] = await Promise.all([
+      const [csas, distributors, linkRes] = await Promise.all([
         supabase.from("csas").select("id, name, city").order("name"),
         supabase.from("distributors").select("id, name, city, csa_id").order("name"),
+        fetchDistributorCsaLinks(),
       ]);
-      return { csas: csas.data ?? [], distributors: distributors.data ?? [] };
+      const distRows = distributors.data ?? [];
+      return {
+        csas: csas.data ?? [],
+        distributors: distRows,
+        distCsaMap: buildDistributorCsaMap(distRows, linkRes.links),
+      };
     },
   });
 
   const myDistributorId = (me?.profile?.distributor_id as string | null) ?? null;
   const activeDistributor = myDistributorId || distributorId || "";
 
-  // Default the CSA to the one mapped on the logged-in distributor
-  const myDistributorCsa = masters?.distributors.find((d) => d.id === activeDistributor)?.csa_id;
+  const mappedCsaIds = useMemo(
+    () => (activeDistributor ? (masters?.distCsaMap.get(activeDistributor) ?? []) : []),
+    [masters?.distCsaMap, activeDistributor],
+  );
+  const mappedCsaSet = useMemo(() => new Set(mappedCsaIds), [mappedCsaIds]);
+
+  const orderedCsas = useMemo(() => {
+    const all = masters?.csas ?? [];
+    if (mappedCsaSet.size === 0) return all;
+    return [...all].sort((a, b) => Number(mappedCsaSet.has(b.id)) - Number(mappedCsaSet.has(a.id)));
+  }, [masters?.csas, mappedCsaSet]);
+
+  // Default the CSA to the Primary / first mapped CSA when distributor changes
+  const myDistributorCsa =
+    mappedCsaIds[0] ?? masters?.distributors.find((d) => d.id === activeDistributor)?.csa_id;
   useEffect(() => {
-    if (!csaId && myDistributorCsa) setCsaId(myDistributorCsa);
-  }, [myDistributorCsa, csaId]);
+    if (myDistributorCsa && (!csaId || (mappedCsaSet.size > 0 && !mappedCsaSet.has(csaId)))) {
+      setCsaId(myDistributorCsa);
+      setQty({});
+    }
+  }, [myDistributorCsa, csaId, mappedCsaSet]);
 
   const { data: csaStock, isLoading: stockLoading } = useQuery({
     queryKey: ["csa-live-stock", csaId],
@@ -145,19 +168,50 @@ function PurchaseOrderPage() {
         <div className="grid gap-3 p-3 md:grid-cols-2">
           <div className="space-y-1.5">
             <Label>CSA / Super stockist</Label>
-            <Select value={csaId} onValueChange={setCsaId}>
+            <Select
+              value={csaId}
+              onValueChange={(v) => {
+                setCsaId(v);
+                setQty({});
+              }}
+            >
               <SelectTrigger>
                 <SelectValue placeholder="Choose CSA" />
               </SelectTrigger>
               <SelectContent>
-                {(masters?.csas ?? []).map((c) => (
+                {orderedCsas.map((c) => (
                   <SelectItem key={c.id} value={c.id}>
+                    {mappedCsaSet.has(c.id) ? "★ " : ""}
                     {c.name}
                     {c.city ? ` — ${c.city}` : ""}
+                    {mappedCsaSet.has(c.id) ? " (Mapped)" : ""}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
+            {mappedCsaIds.length > 1 ? (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {mappedCsaIds.map((cid) => {
+                  const c = (masters?.csas ?? []).find((x) => x.id === cid);
+                  if (!c) return null;
+                  return (
+                    <Button
+                      key={cid}
+                      type="button"
+                      size="sm"
+                      variant={csaId === cid ? "default" : "outline"}
+                      className="h-7 px-2.5 text-xs"
+                      onClick={() => {
+                        setCsaId(cid);
+                        setQty({});
+                      }}
+                    >
+                      {c.name}
+                    </Button>
+                  );
+                })}
+              </div>
+            ) : null}
           </div>
           <div className="space-y-1.5">
             <Label>Ordering distributor</Label>

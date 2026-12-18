@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Section } from "@/components/sfa/Shell";
@@ -15,7 +16,14 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { listAppUsers } from "@/lib/admin-users.functions";
-import { isManagerRole } from "@/hooks/useAuth";
+import { isManagerRole, roleLabel, type AppRole } from "@/hooks/useAuth";
+
+const CLEAR_VALUE = "__none__";
+const MEMBER_ROLES = new Set(["salesman", "ba", "bde", "ase", "asm"]);
+
+function rolesOf(u: { role: string; roles?: string[] }) {
+  return (u.roles?.length ? u.roles : [u.role]).filter((r) => !!r && r !== "—");
+}
 
 export function ManagerAssignments() {
   const qc = useQueryClient();
@@ -25,10 +33,25 @@ export function ManagerAssignments() {
   const [distributorId, setDistributorId] = useState("");
   const [csaId, setCsaId] = useState("");
   const [memberId, setMemberId] = useState("");
+  const [search, setSearch] = useState("");
 
   const { data: users } = useQuery({ queryKey: ["admin-app-users"], queryFn: () => list() });
-  const managers = (users ?? []).filter((u) => isManagerRole(u.role));
-  const members = (users ?? []).filter((u) => u.role === "salesman" || u.role === "ba" || u.role === "bde" || u.role === "ase" || u.role === "asm");
+
+  const managers = useMemo(
+    () =>
+      (users ?? [])
+        .filter((u) => rolesOf(u).some((r) => isManagerRole(r)))
+        .sort((a, b) => (a.fullName || a.email).localeCompare(b.fullName || b.email)),
+    [users],
+  );
+
+  const members = useMemo(
+    () =>
+      (users ?? [])
+        .filter((u) => rolesOf(u).some((r) => MEMBER_ROLES.has(r)))
+        .sort((a, b) => (a.fullName || a.email).localeCompare(b.fullName || b.email)),
+    [users],
+  );
 
   const { data: network } = useQuery({
     queryKey: ["admin-network-options"],
@@ -57,11 +80,22 @@ export function ManagerAssignments() {
     mutationFn: async () => {
       if (!managerId) throw new Error("Select a manager");
       if (!distributorId && !csaId && !memberId) throw new Error("Pick a distributor, CSA or team member");
+      const distVal = distributorId || null;
+      const csaVal = csaId || null;
+      const memVal = memberId || null;
+      const duplicate = (rows ?? []).some(
+        (r) =>
+          r.manager_id === managerId &&
+          (r.distributor_id ?? null) === distVal &&
+          (r.csa_id ?? null) === csaVal &&
+          (r.member_id ?? null) === memVal,
+      );
+      if (duplicate) throw new Error("This assignment already exists");
       const { error } = await supabase.from("manager_assignments").insert({
         manager_id: managerId,
-        distributor_id: distributorId || null,
-        csa_id: csaId || null,
-        member_id: memberId || null,
+        distributor_id: distVal,
+        csa_id: csaVal,
+        member_id: memVal,
       });
       if (error) throw new Error(error.message);
     },
@@ -71,6 +105,7 @@ export function ManagerAssignments() {
       setCsaId("");
       setMemberId("");
       qc.invalidateQueries({ queryKey: ["manager-assignments"] });
+      qc.invalidateQueries({ queryKey: ["manager-scope"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -83,38 +118,63 @@ export function ManagerAssignments() {
     onSuccess: () => {
       toast.success("Assignment removed");
       qc.invalidateQueries({ queryKey: ["manager-assignments"] });
+      qc.invalidateQueries({ queryKey: ["manager-scope"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const nameOf = (id: string | null, kind: "manager" | "member" | "distributor" | "csa") => {
-    if (!id) return null;
-    if (kind === "distributor") return (network?.distributors ?? []).find((d) => d.id === id)?.name ?? "Distributor";
-    if (kind === "csa") return (network?.csas ?? []).find((c) => c.id === id)?.name ?? "CSA";
-    const u = (users ?? []).find((x) => x.id === id);
-    return u?.fullName || u?.email || "User";
+  const nameOf = useCallback(
+    (id: string | null, kind: "manager" | "member" | "distributor" | "csa") => {
+      if (!id) return null;
+      if (kind === "distributor") return (network?.distributors ?? []).find((d) => d.id === id)?.name ?? "Distributor";
+      if (kind === "csa") return (network?.csas ?? []).find((c) => c.id === id)?.name ?? "CSA";
+      const u = (users ?? []).find((x) => x.id === id);
+      return u?.fullName || u?.email || "User";
+    },
+    [network, users],
+  );
+
+  const userOptionLabel = (u: NonNullable<typeof users>[number]) => {
+    const mgrOrFieldRoles = rolesOf(u).map((r) => roleLabel[r as AppRole] ?? r.toUpperCase());
+    return `${u.fullName || u.email}${mgrOrFieldRoles.length ? ` — ${mgrOrFieldRoles.join(", ")}` : ""}`;
   };
 
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const listRows = rows ?? [];
+    if (!q) return listRows;
+    return listRows.filter((r) => {
+      const parts = [
+        nameOf(r.manager_id, "manager"),
+        nameOf(r.distributor_id, "distributor"),
+        nameOf(r.csa_id, "csa"),
+        nameOf(r.member_id, "member"),
+      ];
+      return parts.some((p) => (p ?? "").toLowerCase().includes(q));
+    });
+  }, [rows, search, nameOf]);
+
   return (
-    <Section title="Manager assignments">
+    <Section title={`Manager / ASM / ASE / BDE assignments (${filteredRows.length})`}>
       <p className="mb-3 text-xs text-muted-foreground">
-        A manager sees reports of everything mapped here, plus everything mapped to their whole reporting downline (BA \u2192 ASE \u2192 ASM \u2192 Business Manager).
+        Yahan se kisi bhi Distributor, CSA ya Team Member ko ASM / ASE / BDE / Sales Manager se map karein. Upar ke manager apni poori downline ke saare mapped Distributor &amp; CSA reports dekhte hain.
       </p>
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Picker
-          label="Manager"
+          label="Manager (ASM / ASE / BDE / Sales Manager)"
           value={managerId}
           onChange={setManagerId}
-          options={managers.map((m) => ({ id: m.id, name: m.fullName || m.email }))}
+          options={managers.map((m) => ({ id: m.id, name: userOptionLabel(m) }))}
         />
-        <Picker label="Distributor" value={distributorId} onChange={setDistributorId} options={network?.distributors ?? []} />
-        <Picker label="CSA" value={csaId} onChange={setCsaId} options={network?.csas ?? []} />
+        <Picker label="Distributor (optional)" value={distributorId} onChange={setDistributorId} options={network?.distributors ?? []} allowClear />
+        <Picker label="CSA (optional)" value={csaId} onChange={setCsaId} options={network?.csas ?? []} allowClear />
         <Picker
-          label="Team member (salesman / BA)"
+          label="Team member — Salesman / BA (optional)"
           value={memberId}
           onChange={setMemberId}
-          options={members.map((m) => ({ id: m.id, name: m.fullName || m.email }))}
+          options={members.map((m) => ({ id: m.id, name: userOptionLabel(m) }))}
+          allowClear
         />
       </div>
 
@@ -123,7 +183,12 @@ export function ManagerAssignments() {
       </Button>
 
       <div className="mt-4 space-y-2">
-        {(rows ?? []).map((r) => (
+        <Input
+          placeholder="Search by manager, distributor, CSA or member..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+        {filteredRows.map((r) => (
           <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/60 p-3 text-sm">
             <div className="min-w-0">
               <p className="truncate font-medium">{nameOf(r.manager_id, "manager")}</p>
@@ -133,11 +198,11 @@ export function ManagerAssignments() {
                 {r.member_id ? <Badge variant="secondary">{nameOf(r.member_id, "member")}</Badge> : null}
               </div>
             </div>
-            <Button size="sm" variant="ghost" onClick={() => remove.mutate(r.id)}>Remove</Button>
+            <Button size="sm" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate(r.id)}>Remove</Button>
           </div>
         ))}
-        {(rows ?? []).length === 0 ? (
-          <p className="text-sm text-muted-foreground">No manager assignments yet.</p>
+        {filteredRows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No matching manager assignments.</p>
         ) : null}
       </div>
     </Section>
@@ -149,18 +214,24 @@ function Picker({
   value,
   onChange,
   options,
+  allowClear = false,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   options: { id: string; name: string }[];
+  allowClear?: boolean;
 }) {
   return (
     <div className="space-y-1.5">
       <Label>{label}</Label>
-      <Select value={value} onValueChange={onChange}>
+      <Select
+        value={value}
+        onValueChange={(v) => onChange(v === CLEAR_VALUE ? "" : v)}
+      >
         <SelectTrigger><SelectValue placeholder="Select" /></SelectTrigger>
         <SelectContent>
+          {allowClear ? <SelectItem value={CLEAR_VALUE}>— None —</SelectItem> : null}
           {options.map((o) => (
             <SelectItem key={o.id} value={o.id}>{o.name}</SelectItem>
           ))}

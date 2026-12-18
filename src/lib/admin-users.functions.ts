@@ -26,6 +26,9 @@ const createSchema = z.object({
   phone: z.string().optional().nullable(),
   role: z.enum(roles),
   shopName: z.string().optional().nullable(),
+  retailerId: z.string().uuid().optional().nullable(),
+  shopCity: z.string().optional().nullable(),
+  shopDistributorId: z.string().uuid().optional().nullable(),
   orgName: z.string().optional().nullable(),
   distributorId: z.string().uuid().optional().nullable(),
   csaId: z.string().uuid().optional().nullable(),
@@ -37,6 +40,13 @@ async function assertAdmin(supabase: any, userId: string) {
   const { data, error } = await supabase.rpc("has_role", { _user_id: userId, _role: "super_admin" });
   if (error) throw new Error(error.message);
   if (!data) throw new Error("Only company admin can manage user accounts");
+}
+
+async function setAuthUserBanned(supabaseAdmin: any, userId: string, banned: boolean) {
+  const { error } = await supabaseAdmin.auth.admin.updateUserById(userId, {
+    ban_duration: banned ? "876000h" : "none",
+  });
+  if (error) throw new Error(`Auth access update failed: ${error.message}`);
 }
 
 export const listAppUsers = createServerFn({ method: "GET" })
@@ -88,6 +98,8 @@ export const createAppUser = createServerFn({ method: "POST" })
     await assertAdmin(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
+    const handleShopInTrigger = data.role === "ba" && !data.retailerId && !data.shopCity?.trim() && !data.shopDistributorId && !!data.shopName?.trim();
+
     const { data: created, error } = await supabaseAdmin.auth.admin.createUser({
       email: data.email,
       password: data.password,
@@ -96,7 +108,7 @@ export const createAppUser = createServerFn({ method: "POST" })
         full_name: data.fullName,
         role: data.role,
         ...(data.phone ? { phone: data.phone } : {}),
-        ...(data.shopName ? { shop_name: data.shopName } : {}),
+        ...(handleShopInTrigger ? { shop_name: data.shopName!.trim() } : {}),
       },
     });
     if (error) throw new Error(error.message);
@@ -125,18 +137,37 @@ export const createAppUser = createServerFn({ method: "POST" })
       csaId = (row as { id: string }).id;
     }
 
+    let retailerId = data.role === "ba" ? (data.retailerId ?? null) : null;
+    if (data.role === "ba" && !retailerId && !handleShopInTrigger && data.shopName?.trim()) {
+      const { data: retRow, error: retErr } = await supabaseAdmin
+        .from("retailers")
+        .insert({
+          name: data.shopName.trim(),
+          city: data.shopCity?.trim() || null,
+          distributor_id: data.shopDistributorId || null,
+          retailer_type: "ba",
+          created_by: newId,
+        } as never)
+        .select("id")
+        .single();
+      if (retErr) throw new Error(retErr.message);
+      retailerId = (retRow as { id: string }).id;
+    }
+
     const patch: {
       distributor_id?: string;
       csa_id?: string;
       depot_id?: string;
       phone?: string;
       reports_to?: string;
+      retailer_id?: string;
     } = {};
     if (distributorId) patch.distributor_id = distributorId;
     if (csaId) patch.csa_id = csaId;
     if (data.depotId) patch.depot_id = data.depotId;
     if (data.phone) patch.phone = data.phone;
     if (data.reportsTo) patch.reports_to = data.reportsTo;
+    if (data.role === "ba" && retailerId) patch.retailer_id = retailerId;
     if (Object.keys(patch).length) {
       await supabaseAdmin.from("profiles").update(patch as never).eq("id", newId);
     }
@@ -152,9 +183,11 @@ export const deleteAppUser = createServerFn({ method: "POST" })
     if (data.id === context.userId) throw new Error("You cannot delete your own admin account");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     
-    // Admin Soft delete: remove user roles to revoke app access and prevent history loss
+    // Admin Soft delete: remove user roles to revoke app access, ban auth login, and prevent history loss
     const { error: roleErr } = await supabaseAdmin.from("user_roles").delete().eq("user_id", data.id);
     if (roleErr) throw new Error(roleErr.message);
+
+    await setAuthUserBanned(supabaseAdmin, data.id, true);
     
     // Mark as inactive in employee details if they exist
     await supabaseAdmin
@@ -183,9 +216,11 @@ export const removeEmployee = createServerFn({ method: "POST" })
     if (targetAdmin) throw new Error("Admin accounts cannot be removed from here");
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     
-    // Soft delete: remove user roles to revoke app access
+    // Soft delete: remove user roles to revoke app access and ban auth login
     const { error: roleErr } = await supabaseAdmin.from("user_roles").delete().eq("user_id", data.id);
     if (roleErr) throw new Error(roleErr.message);
+
+    await setAuthUserBanned(supabaseAdmin, data.id, true);
     
     // Mark as inactive in employee details
     const { error: empErr } = await supabaseAdmin
@@ -195,6 +230,46 @@ export const removeEmployee = createServerFn({ method: "POST" })
     if (empErr) console.warn("Failed to update employee details on remove:", empErr);
     
     return { ok: true };
+  });
+
+// Sync Auth login ban/unban when HR or Admin sets employee status to active/inactive
+export const setEmployeeAccessStatus = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((d: unknown) =>
+    z
+      .object({
+        userId: z.string().uuid(),
+        status: z.enum(["active", "inactive"]),
+      })
+      .parse(d),
+  )
+  .handler(async ({ data, context }) => {
+    const [adminRes, hrRes] = await Promise.all([
+      context.supabase.rpc("has_role", { _user_id: context.userId, _role: "super_admin" }),
+      context.supabase.rpc("has_role", { _user_id: context.userId, _role: "hr" }),
+    ]);
+    const isSuperAdmin = Boolean(adminRes.data);
+    const isHr = Boolean(hrRes.data);
+    if (!isSuperAdmin && !isHr) {
+      throw new Error("Only Admin or HR can change employee login status");
+    }
+
+    if (data.status === "inactive") {
+      if (data.userId === context.userId) {
+        throw new Error("You cannot deactivate your own account");
+      }
+      const { data: targetSuper } = await context.supabase.rpc("has_role", {
+        _user_id: data.userId,
+        _role: "super_admin",
+      });
+      if (targetSuper && !isSuperAdmin) {
+        throw new Error("Super Admin account ko sirf Super Admin hi deactivate kar sakta hai");
+      }
+    }
+
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    await setAuthUserBanned(supabaseAdmin, data.userId, data.status === "inactive");
+    return { ok: true, status: data.status };
   });
 
 export const resetAppUserPassword = createServerFn({ method: "POST" })
@@ -246,6 +321,14 @@ export const setUserRoles = createServerFn({ method: "POST" })
         { onConflict: "user_id,role", ignoreDuplicates: true },
       );
     if (error) throw new Error(error.message);
+
+    // Restoring roles in Admin Directory also restores Auth login & active employee status
+    await setAuthUserBanned(supabaseAdmin, data.id, false);
+    await supabaseAdmin
+      .from("employee_details")
+      .update({ status: "active" } as never)
+      .eq("user_id", data.id);
+
     return { ok: true };
   });
 

@@ -11,6 +11,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { inr } from "@/lib/sfa";
 import { useMe } from "@/hooks/useAuth";
+import { buildDistributorCsaMap, fetchDistributorCsaLinks } from "@/lib/distributor-csa";
 
 const MODES = ["Cash", "UPI", "Cheque", "NEFT/RTGS"];
 
@@ -50,11 +51,17 @@ function PaymentOutPage() {
     queryKey: ["payment-out-dist-parties"],
     enabled: !isCsa,
     queryFn: async () => {
-      const [distributors, csas] = await Promise.all([
+      const [distributors, csas, linkRes] = await Promise.all([
         supabase.from("distributors").select("id, name, city, outstanding, csa_id").order("name"),
         supabase.from("csas").select("id, name, city").order("name"),
+        fetchDistributorCsaLinks(),
       ]);
-      return { distributors: distributors.data ?? [], csas: csas.data ?? [] };
+      const distRows = distributors.data ?? [];
+      return {
+        distributors: distRows,
+        csas: csas.data ?? [],
+        distCsaMap: buildDistributorCsaMap(distRows, linkRes.links),
+      };
     },
   });
 
@@ -117,6 +124,11 @@ function PaymentOutPage() {
 
   const selectedDistributor = (distData?.distributors ?? []).find((d) => d.id === distributorId) ?? null;
   const selectedDepot = (csaData?.depots ?? []).find((d) => d.id === depotId) ?? null;
+  const mappedCsaIds = distributorId ? (distData?.distCsaMap.get(distributorId) ?? []) : [];
+  const mappedCsaSet = new Set(mappedCsaIds);
+  const orderedDistCsas = [...(distData?.csas ?? [])].sort(
+    (a, b) => Number(mappedCsaSet.has(b.id)) - Number(mappedCsaSet.has(a.id)),
+  );
 
   const save = useMutation({
     mutationFn: async () => {
@@ -231,7 +243,14 @@ function PaymentOutPage() {
                 {myDistributorId ? (
                   <Input value={selectedDistributor?.name ?? ""} readOnly />
                 ) : (
-                  <Select value={distributorId} onValueChange={setDistributorId}>
+                  <Select
+                    value={distributorId}
+                    onValueChange={(v) => {
+                      setDistributorId(v);
+                      const mapped = distData?.distCsaMap.get(v) ?? [];
+                      if (mapped[0]) setCsaId(mapped[0]);
+                    }}
+                  >
                     <SelectTrigger>
                       <SelectValue placeholder="Select distributor" />
                     </SelectTrigger>
@@ -246,7 +265,7 @@ function PaymentOutPage() {
                 )}
                 {selectedDistributor ? (
                   <p className="mt-1 text-[11px] text-muted-foreground">
-                    Outstanding {inr(selectedDistributor.outstanding)}
+                    Total Outstanding {inr(selectedDistributor.outstanding)}
                   </p>
                 ) : null}
               </div>
@@ -258,13 +277,35 @@ function PaymentOutPage() {
                     <SelectValue placeholder="Select CSA" />
                   </SelectTrigger>
                   <SelectContent>
-                    {(distData?.csas ?? []).map((c) => (
+                    {orderedDistCsas.map((c) => (
                       <SelectItem key={c.id} value={c.id}>
+                        {mappedCsaSet.has(c.id) ? "★ " : ""}
                         {c.name} {c.city ? `• ${c.city}` : ""}
+                        {mappedCsaSet.has(c.id) ? " (Mapped)" : ""}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
+                {mappedCsaIds.length > 1 ? (
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {mappedCsaIds.map((cid) => {
+                      const c = (distData?.csas ?? []).find((x) => x.id === cid);
+                      if (!c) return null;
+                      return (
+                        <Button
+                          key={cid}
+                          type="button"
+                          size="sm"
+                          variant={csaId === cid ? "default" : "outline"}
+                          className="h-7 px-2.5 text-xs"
+                          onClick={() => setCsaId(cid)}
+                        >
+                          {c.name}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                ) : null}
               </div>
             </>
           )}

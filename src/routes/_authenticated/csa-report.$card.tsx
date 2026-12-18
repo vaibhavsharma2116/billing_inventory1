@@ -10,6 +10,7 @@ import { inr } from "@/lib/sfa";
 import { useMe } from "@/hooks/useAuth";
 import { downloadReportPdf } from "@/lib/report-pdf";
 import { useReportFilters } from "@/components/sfa/ReportFilterBar";
+import { computeCsaDistributorBalance, fetchDistributorCsaLinks, isDistributorMappedToCsa } from "@/lib/distributor-csa";
 
 export const Route = createFileRoute("/_authenticated/csa-report/$card")({
   head: () => ({
@@ -47,28 +48,35 @@ function CsaReportPage() {
   const { data, isLoading } = useQuery({
     queryKey: ["csa-report-data", myCsaId],
     queryFn: async () => {
-      const [orders, stock, distributors, payments] = await Promise.all([
-        supabase
-          .from("orders")
-          .select("*, distributors(name, city), order_items(id, qty)")
-          .eq("kind", "primary")
-          .order("created_at", { ascending: false }),
+      let ordersQ = supabase
+        .from("orders")
+        .select("*, distributors(name, city), order_items(id, qty)")
+        .eq("kind", "primary")
+        .order("created_at", { ascending: false });
+      if (myCsaId) ordersQ = ordersQ.eq("csa_id", myCsaId);
+
+      let paymentsQ = supabase
+        .from("csa_payments")
+        .select("*, distributors(name)")
+        .eq("status", "approved")
+        .order("created_at", { ascending: false })
+        .limit(200);
+      if (myCsaId) paymentsQ = paymentsQ.eq("csa_id", myCsaId);
+
+      const [orders, stock, distributors, payments, linkRes] = await Promise.all([
+        ordersQ,
         myCsaId
           ? supabase.from("csa_stock").select("*, products(name, sku, pts)").eq("csa_id", myCsaId)
           : supabase.from("csa_stock").select("*, products(name, sku, pts)"),
         supabase.from("distributors").select("*"),
-        supabase
-          .from("csa_payments")
-          .select("*, distributors(name)")
-          .eq("status", "approved")
-          .order("created_at", { ascending: false })
-          .limit(200),
+        paymentsQ,
+        fetchDistributorCsaLinks(),
       ]);
       return {
         orders: orders.data ?? [],
         stock: stock.data ?? [],
         distributors: (distributors.data ?? []).filter(
-          (d) => !myCsaId || (d.csa_id as string | null) === myCsaId,
+          (d) => !myCsaId || isDistributorMappedToCsa(d, myCsaId, linkRes.links),
         ),
         payments: payments.data ?? [],
       };
@@ -78,6 +86,28 @@ function CsaReportPage() {
   const reports: Record<string, { title: string; description: string; columns: [string, string, string]; rows: Row[] }> = {};
 
   if (data?.orders && data.stock && data.distributors && data.payments) {
+    const billedByDist = new Map<string, number>();
+    for (const o of data.orders) {
+      if (o.status === "rejected" || !o.distributor_id) continue;
+      billedByDist.set(o.distributor_id, (billedByDist.get(o.distributor_id) ?? 0) + Number(o.total_amount ?? 0));
+    }
+    const paidByDist = new Map<string, number>();
+    for (const p of data.payments) {
+      if (p.status !== "approved" || !p.distributor_id) continue;
+      paidByDist.set(p.distributor_id, (paidByDist.get(p.distributor_id) ?? 0) + Number(p.amount ?? 0));
+    }
+    const balanceOfDist = (d: (typeof data.distributors)[number]) =>
+      myCsaId
+        ? computeCsaDistributorBalance({
+            distributorId: d.id,
+            csaId: myCsaId,
+            primaryCsaId: (d.csa_id as string | null) ?? null,
+            distributorOutstanding: Number(d.outstanding),
+            billedByDist,
+            paidByDist,
+          })
+        : Number(d.outstanding);
+
     const pending = data.orders.filter((o) => o.status === "pending");
     reports["pending"] = {
       title: "Pending Primary Orders",
@@ -95,14 +125,14 @@ function CsaReportPage() {
     };
     reports["distributors"] = {
       title: "Distributor Network",
-      description: "All mapped distributors with city, credit limit and outstanding — click a row for the full detail report",
-      columns: ["Distributor", "City • GSTIN", "Outstanding"],
+      description: "All mapped distributors with city, credit limit and CSA balance — click a row for the full detail report",
+      columns: ["Distributor", "City • GSTIN", myCsaId ? "CSA Balance" : "Outstanding"],
       rows: data.distributors.map((d) => ({
         key: d.id,
         distributorId: d.id,
         label: d.name,
         sub: `${d.city ?? "-"}${d.state ? `, ${d.state}` : ""} • ${d.gstin ?? "No GSTIN"}`,
-        value: inr(d.outstanding),
+        value: inr(balanceOfDist(d)),
         city: d.city,
       })),
     };
@@ -123,12 +153,12 @@ function CsaReportPage() {
     };
     reports["outstanding"] = {
       title: "Outstanding & Collections",
-      description: "Distributor-wise outstanding balance with approved payment history",
-      columns: ["Distributor", "Last approved payment", "Outstanding"],
+      description: "Distributor-wise CSA balance with approved payment history",
+      columns: ["Distributor", "Last approved payment", myCsaId ? "CSA Balance" : "Outstanding"],
       rows: data.distributors
         .map((d) => {
           const last = data.payments.find(
-            (p) => (p.distributors as { name: string } | null)?.name === d.name,
+            (p) => p.distributor_id === d.id || (p.distributors as { name: string } | null)?.name === d.name,
           );
           return {
             key: d.id,
@@ -137,7 +167,7 @@ function CsaReportPage() {
             sub: last
               ? `${inr(last.amount)} on ${new Date(last.created_at).toLocaleDateString("en-IN")} (${last.mode})`
               : "No payment received yet",
-            value: inr(d.outstanding),
+            value: inr(balanceOfDist(d)),
             city: d.city,
           };
         })

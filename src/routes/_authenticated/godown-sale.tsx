@@ -19,6 +19,7 @@ import {
 import { Plus } from "lucide-react";
 import { gstBreakup, inr, exactInr } from "@/lib/sfa";
 import { useMe } from "@/hooks/useAuth";
+import { buildDistributorCsaMap, fetchDistributorCsaLinks } from "@/lib/distributor-csa";
 
 export const Route = createFileRoute("/_authenticated/godown-sale")({
   head: () => ({
@@ -68,7 +69,7 @@ function GodownSalePage() {
         ]);
         return {
           products: (products.data ?? []).map((p) => ({ id: p.id, name: p.name, sku: p.sku, rate: Number(p.pts) })),
-          parties: (csas.data ?? []).map((r) => ({ id: r.id, name: r.name, city: r.city, owner: r.depot_id })),
+          parties: (csas.data ?? []).map((r) => ({ id: r.id, name: r.name, city: r.city, owners: r.depot_id ? [r.depot_id] : [] })),
           stock: (stock.data ?? []).map((s) => ({
             id: s.id,
             product_id: s.product_id,
@@ -79,14 +80,22 @@ function GodownSalePage() {
         };
       }
       if (isCsa) {
-        const [products, distributors, stock] = await Promise.all([
+        const [products, distributors, stock, linkRes] = await Promise.all([
           supabase.from("products").select("id, name, sku, pts").order("name"),
           supabase.from("distributors").select("id, name, city, csa_id").order("name"),
           supabase.from("csa_stock").select("id, product_id, csa_id, physical_qty, reserved_qty"),
+          fetchDistributorCsaLinks(),
         ]);
+        const distRows = distributors.data ?? [];
+        const distCsaMap = buildDistributorCsaMap(distRows, linkRes.links);
         return {
           products: (products.data ?? []).map((p) => ({ id: p.id, name: p.name, sku: p.sku, rate: Number(p.pts) })),
-          parties: (distributors.data ?? []).map((r) => ({ id: r.id, name: r.name, city: r.city, owner: r.csa_id })),
+          parties: distRows.map((r) => ({
+            id: r.id,
+            name: r.name,
+            city: r.city,
+            owners: distCsaMap.get(r.id) ?? (r.csa_id ? [r.csa_id] : []),
+          })),
           stock: (stock.data ?? []).map((s) => ({
             id: s.id,
             product_id: s.product_id,
@@ -103,7 +112,7 @@ function GodownSalePage() {
       ]);
       return {
         products: (products.data ?? []).map((p) => ({ id: p.id, name: p.name, sku: p.sku, rate: Number(p.ptr) })),
-        parties: (retailers.data ?? []).map((r) => ({ id: r.id, name: r.name, city: r.city, owner: r.distributor_id })),
+        parties: (retailers.data ?? []).map((r) => ({ id: r.id, name: r.name, city: r.city, owners: r.distributor_id ? [r.distributor_id] : [] })),
         stock: (stock.data ?? []).map((s) => ({
           id: s.id,
           product_id: s.product_id,
@@ -130,7 +139,7 @@ function GodownSalePage() {
   }, [data?.products, search]);
 
   // Only clients mapped to the logged-in seller are billable.
-  const partyOptions = (data?.parties ?? []).filter((r) => !!ownerId && r.owner === ownerId);
+  const partyOptions = (data?.parties ?? []).filter((r) => !!ownerId && r.owners.includes(ownerId));
   const partyLabel = isDepot ? "CSA" : isCsa ? "Distributor" : "Party / retailer";
 
 

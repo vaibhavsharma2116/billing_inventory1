@@ -70,16 +70,27 @@ export function useMe() {
     queryKey: ["me", userId],
     enabled: !!userId,
     queryFn: async () => {
-      const [{ data: profile }, { data: roles }] = await Promise.all([
+      const [{ data: profile }, { data: roles, error: rolesErr }, { data: empDetail }] = await Promise.all([
         supabase.from("profiles").select("*").eq("id", userId!).maybeSingle(),
         supabase.from("user_roles").select("role").eq("user_id", userId!),
+        supabase.from("employee_details").select("status").eq("user_id", userId!).maybeSingle(),
       ]);
       const list = (roles ?? []).map((r) => r.role as AppRole);
-      
-      if (list.length === 0) {
+      const empStatus = (empDetail?.status ?? "").trim().toLowerCase();
+
+      if ((!rolesErr && list.length === 0) || empStatus === "inactive") {
+        const msg =
+          empStatus === "inactive"
+            ? "Your account has been deactivated by HR/Admin."
+            : "Your account has been deactivated.";
+        try {
+          window.sessionStorage.setItem("poppik.authNotice", msg);
+        } catch {
+          /* ignore */
+        }
         await supabase.auth.signOut();
         window.location.href = "/auth";
-        throw new Error("Your account has been deactivated.");
+        throw new Error(msg);
       }
 
       // Sales managers (manager / ASE / ASM / business manager) also work the

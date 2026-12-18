@@ -20,8 +20,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { inr, compactInr } from "@/lib/sfa";
-import { removeEmployee } from "@/lib/admin-users.functions";
+import { removeEmployee, setEmployeeAccessStatus } from "@/lib/admin-users.functions";
 import { downloadReportPdf, rs } from "@/lib/report-pdf";
 import { useHolidays } from "@/hooks/useHolidays";
 
@@ -335,16 +342,31 @@ function HrPage() {
 
   const saveDetail = useMutation({
     mutationFn: async (row: EmployeeDetail) => {
-      const payload = { ...row, ctc_annual: Number(row.ctc_annual || 0) };
+      const normalizedStatus: "active" | "inactive" =
+        String(row.status ?? "").trim().toLowerCase() === "inactive" ? "inactive" : "active";
+      await setEmployeeAccessStatus({
+        data: { userId: row.user_id, status: normalizedStatus },
+      });
+      const payload = {
+        ...row,
+        status: normalizedStatus,
+        ctc_annual: Number(row.ctc_annual || 0),
+      };
       const { error } = await supabase
         .from("employee_details")
         .upsert(payload as never, { onConflict: "user_id" });
       if (error) throw error;
     },
-    onSuccess: () => {
-      toast.success("Employee record saved");
+    onSuccess: (_d, vars) => {
+      const isInactive = String(vars.status ?? "").trim().toLowerCase() === "inactive";
+      toast.success(
+        isInactive
+          ? "Employee deactivated & login blocked"
+          : "Employee record saved & login active",
+      );
       setEditing(null);
       qc.invalidateQueries({ queryKey: ["hr-workspace"] });
+      qc.invalidateQueries({ queryKey: ["admin-app-users"] });
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -575,7 +597,17 @@ function HrPage() {
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
-                        <Badge variant={d ? "default" : "secondary"}>{d ? d.status : "Details pending"}</Badge>
+                        <Badge
+                          variant={
+                            !d
+                              ? "secondary"
+                              : d.status?.toLowerCase() === "inactive"
+                                ? "destructive"
+                                : "default"
+                          }
+                        >
+                          {d ? d.status : "Details pending"}
+                        </Badge>
                         <Button
                           size="sm"
                           variant="outline"
@@ -1150,7 +1182,21 @@ function EmployeeDialog({
           <Field label="Employment type" value={str(value.employment_type)} onChange={(v) => set("employment_type", v)} />
           <Field label="Work location / HQ" value={str(value.work_location)} onChange={(v) => set("work_location", v)} />
           <Field label="Reporting manager" value={str(value.reporting_manager)} onChange={(v) => set("reporting_manager", v)} />
-          <Field label="Status (active / inactive)" value={str(value.status)} onChange={(v) => set("status", v)} />
+          <div className="space-y-1.5">
+            <Label>Account status</Label>
+            <Select
+              value={String(value.status ?? "").trim().toLowerCase() === "inactive" ? "inactive" : "active"}
+              onValueChange={(v) => set("status", v)}
+            >
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="active">Active (Login allowed)</SelectItem>
+                <SelectItem value="inactive">Inactive (Login blocked)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
           <Field label="Exit date" type="date" value={str(value.exit_date)} onChange={(v) => set("exit_date", v)} />
         </div>
 

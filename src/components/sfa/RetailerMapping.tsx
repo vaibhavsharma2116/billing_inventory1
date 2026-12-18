@@ -1,12 +1,15 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { GitMerge } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Section } from "@/components/sfa/Shell";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { EditRetailerDialog } from "@/components/sfa/EditRetailerDialog";
+import { MergeRetailerDialog } from "@/components/sfa/MergeRetailerDialog";
 import { usePager } from "@/components/sfa/Pager";
 
 type Retailer = {
@@ -22,6 +25,8 @@ export function RetailerMapping() {
   const qc = useQueryClient();
   const [q, setQ] = useState("");
   const [view, setView] = useState<"all" | "mapped" | "unmapped">("all");
+  const [mergeOpen, setMergeOpen] = useState(false);
+  const [mergeSourceId, setMergeSourceId] = useState("");
 
   const { data } = useQuery({
     queryKey: ["retailer-mapping"],
@@ -68,7 +73,23 @@ export function RetailerMapping() {
   return (
     <Section
       title="Retail Outlets"
-      action={<Badge variant={unmapped ? "destructive" : "secondary"}>{unmapped} unmapped</Badge>}
+      action={
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setMergeSourceId("");
+              setMergeOpen(true);
+            }}
+          >
+            <GitMerge className="mr-1.5 h-3.5 w-3.5" />
+            Merge Duplicate Outlet
+          </Button>
+          <Badge variant={unmapped ? "destructive" : "secondary"}>{unmapped} unmapped</Badge>
+        </div>
+      }
     >
       <div className="flex flex-col gap-2 border-b border-border/60 p-3 sm:flex-row">
         <Input placeholder="Search outlet or city" value={q} onChange={(e) => setQ(e.target.value)} className="h-9" />
@@ -95,6 +116,19 @@ export function RetailerMapping() {
               </p>
             </div>
             <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              title="Merge this duplicate outlet into another"
+              onClick={() => {
+                setMergeSourceId(r.id);
+                setMergeOpen(true);
+              }}
+            >
+              <GitMerge className="h-3.5 w-3.5" />
+            </Button>
             <EditRetailerDialog retailerId={r.id} invalidateKeys={["retailer-mapping", "salesman-day", "booking-master", "admin-dash"]} />
             <Select
               value={r.distributor_id ?? "none"}
@@ -118,6 +152,13 @@ export function RetailerMapping() {
         ))}
       </div>
       {bar}
+      <MergeRetailerDialog
+        open={mergeOpen}
+        onOpenChange={setMergeOpen}
+        retailers={data?.retailers ?? []}
+        distributors={data?.distributors ?? []}
+        initialSourceId={mergeSourceId}
+      />
     </Section>
   );
 }
