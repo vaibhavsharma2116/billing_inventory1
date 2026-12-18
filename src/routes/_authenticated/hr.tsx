@@ -3,7 +3,7 @@ import { createFileRoute, Navigate, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
-import { useMe, roleHome } from "@/hooks/useAuth";
+import { useMe, roleHome, roleLabel, type AppRole } from "@/hooks/useAuth";
 import { Shell, StatCard, Section } from "@/components/sfa/Shell";
 import { AutoPayroll } from "@/components/sfa/AutoPayroll";
 import { HolidayManager } from "@/components/sfa/HolidayManager";
@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -28,7 +29,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { inr, compactInr } from "@/lib/sfa";
-import { removeEmployee, setEmployeeAccessStatus } from "@/lib/admin-users.functions";
+import { activateEmployee, removeEmployee, setEmployeeAccessStatus } from "@/lib/admin-users.functions";
 import {
   appendAuditToNotes,
   formatDeactivationAuditLine,
@@ -149,6 +150,22 @@ const duration = (pin: string | null | undefined, pout: string | null | undefine
 };
 const monthStart = () => new Date().toISOString().slice(0, 8) + "01";
 const todayStr = () => new Date().toISOString().slice(0, 10);
+const EMPLOYEE_ROLE_CHOICES: AppRole[] = [
+  "ba",
+  "salesman",
+  "bde",
+  "ase",
+  "asm",
+  "manager",
+  "business_manager",
+  "hr",
+  "office",
+  "office_manager",
+  "distributor",
+  "csa",
+  "depot",
+  "super_admin",
+];
 
 function HrPage() {
   const { data: me } = useMe();
@@ -157,11 +174,22 @@ function HrPage() {
   const navigate = useNavigate();
   const openReport = (card: string) => navigate({ to: "/hr-report/$card", params: { card } });
   const [search, setSearch] = useState("");
+  const [empStatusFilter, setEmpStatusFilter] = useState<"all" | "active" | "inactive">("all");
   const [editing, setEditing] = useState<EmployeeDetail | null>(null);
   const [editingName, setEditingName] = useState("");
   const [removeTarget, setRemoveTarget] = useState<{ id: string; name: string } | null>(null);
   const [removeReason, setRemoveReason] = useState("");
   const [removeHrName, setRemoveHrName] = useState("");
+  const [activateTarget, setActivateTarget] = useState<{
+    id: string;
+    name: string;
+    currentRoles: AppRole[];
+    exitDate: string | null;
+    reasonText?: string | undefined;
+  } | null>(null);
+  const [activateHrName, setActivateHrName] = useState("");
+  const [activateRoles, setActivateRoles] = useState<AppRole[]>([]);
+  const [activateClearExitDate, setActivateClearExitDate] = useState(true);
   const [attDate, setAttDate] = useState(todayStr());
   const [attCity, setAttCity] = useState("all");
   const [attMode, setAttMode] = useState<"day" | "range">("day");
@@ -247,16 +275,32 @@ function HrPage() {
   const detailOf = (id: string) => (data?.details ?? []).find((d) => d.user_id === id);
   const salaryOf = (id: string) => (data?.salaries ?? []).find((s) => s.user_id === id);
 
+  const rolesOf = (id: string): AppRole[] =>
+    (data?.roles ?? []).filter((r) => r.user_id === id).map((r) => r.role as AppRole);
+
+  const empStatusCounts = useMemo(() => {
+    let active = 0;
+    let inactive = 0;
+    for (const p of profiles) {
+      if (detailOf(p.id)?.status?.toLowerCase() === "inactive") inactive++;
+      else active++;
+    }
+    return { all: profiles.length, active, inactive };
+  }, [profiles, data?.details]);
+
   const filteredEmployees = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return profiles;
     return profiles.filter((p) => {
       const d = detailOf(p.id);
+      const isInactive = d?.status?.toLowerCase() === "inactive";
+      if (empStatusFilter === "inactive" && !isInactive) return false;
+      if (empStatusFilter === "active" && isInactive) return false;
+      if (!q) return true;
       return [p.full_name, p.phone, p.employee_code, d?.department, d?.designation, d?.city, d?.status, d?.notes]
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q));
     });
-  }, [profiles, search, data?.details]);
+  }, [profiles, search, empStatusFilter, data?.details]);
 
   const { paged: pagedEmployees, bar: employeeBar } = usePager(filteredEmployees, 15);
 
@@ -393,8 +437,13 @@ function HrPage() {
           );
         }
         if (!nextExitDate) nextExitDate = todayStr();
-      } else if (wasInactive && cleanHr) {
-        nextNotes = appendAuditToNotes(row.notes, formatReactivationAuditLine({ hrName: cleanHr }));
+      } else if (wasInactive) {
+        if (nextExitDate === prevDetail?.exit_date) {
+          nextExitDate = null;
+        }
+        if (cleanHr) {
+          nextNotes = appendAuditToNotes(row.notes, formatReactivationAuditLine({ hrName: cleanHr }));
+        }
       }
 
       const payload = {
@@ -435,6 +484,44 @@ function HrPage() {
       setRemoveTarget(null);
       setRemoveReason("");
       setRemoveHrName("");
+      qc.invalidateQueries({ queryKey: ["hr-workspace"] });
+      qc.invalidateQueries({ queryKey: ["admin-app-users"] });
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const activateEmp = useMutation({
+    mutationFn: async (v: {
+      userId: string;
+      hrName: string;
+      roles?: AppRole[];
+      clearExitDate: boolean;
+    }) => {
+      if (!v.hrName.trim()) {
+        throw new Error("Activate karne ke liye HR Name likhna zaroori hai");
+      }
+      return activateEmployee({
+        data: {
+          userId: v.userId,
+          hrName: v.hrName.trim(),
+          roles: v.roles && v.roles.length ? v.roles : undefined,
+          clearExitDate: v.clearExitDate,
+        },
+      });
+    },
+    onSuccess: (res) => {
+      const roleNames = (res.restoredRoles ?? [])
+        .map((r) => roleLabel[r as AppRole] ?? r)
+        .join(", ");
+      toast.success(
+        roleNames
+          ? `Employee activated (${roleNames}) & login restored`
+          : "Employee activated & login restored",
+      );
+      setActivateTarget(null);
+      setActivateHrName("");
+      setActivateRoles([]);
+      setActivateClearExitDate(true);
       qc.invalidateQueries({ queryKey: ["hr-workspace"] });
       qc.invalidateQueries({ queryKey: ["admin-app-users"] });
     },
@@ -627,12 +714,30 @@ function HrPage() {
             title="Employee master"
             action={<Button size="sm" variant="outline" onClick={exportEmployees}>Download PDF</Button>}
           >
-            <div className="p-3">
+            <div className="flex flex-wrap items-center gap-2 p-3">
               <Input
                 placeholder="Search by name, code, department, city…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                className="min-w-[220px] flex-1"
               />
+              <div className="flex items-center gap-1 rounded-xl border border-border/60 p-1">
+                {(["all", "active", "inactive"] as const).map((st) => (
+                  <Button
+                    key={st}
+                    size="sm"
+                    variant={empStatusFilter === st ? "default" : "ghost"}
+                    className="h-7 px-2.5 text-xs"
+                    onClick={() => setEmpStatusFilter(st)}
+                  >
+                    {st === "all"
+                      ? `All (${empStatusCounts.all})`
+                      : st === "active"
+                        ? `Active (${empStatusCounts.active})`
+                        : `Inactive (${empStatusCounts.inactive})`}
+                  </Button>
+                ))}
+              </div>
             </div>
             <div className="divide-y divide-border/60">
               {isLoading ? (
@@ -665,7 +770,7 @@ function HrPage() {
                           </p>
                         ) : null}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <Badge
                           variant={
                             !d
@@ -687,18 +792,41 @@ function HrPage() {
                         >
                           {d ? "Edit details" : "Add details"}
                         </Button>
-                        <Button
-                          size="sm"
-                          variant="destructive"
-                          disabled={removeEmp.isPending}
-                          onClick={() => {
-                            setRemoveTarget({ id: p.id, name: p.full_name ?? "Employee" });
-                            setRemoveReason("");
-                            setRemoveHrName(defaultHrName);
-                          }}
-                        >
-                          Remove
-                        </Button>
+                        {isInactive ? (
+                          <Button
+                            size="sm"
+                            variant="default"
+                            disabled={activateEmp.isPending}
+                            onClick={() => {
+                              const currentRoles = rolesOf(p.id);
+                              setActivateTarget({
+                                id: p.id,
+                                name: p.full_name ?? "Employee",
+                                currentRoles,
+                                exitDate: d?.exit_date ?? null,
+                                reasonText: audit?.reason,
+                              });
+                              setActivateHrName(defaultHrName);
+                              setActivateRoles(currentRoles);
+                              setActivateClearExitDate(true);
+                            }}
+                          >
+                            Activate
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            disabled={removeEmp.isPending}
+                            onClick={() => {
+                              setRemoveTarget({ id: p.id, name: p.full_name ?? "Employee" });
+                              setRemoveReason("");
+                              setRemoveHrName(defaultHrName);
+                            }}
+                          >
+                            Remove
+                          </Button>
+                        )}
                       </div>
                     </div>
                   );
@@ -1201,6 +1329,92 @@ function HrPage() {
               }
             >
               {removeEmp.isPending ? "Removing…" : "Confirm Remove & Block Login"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!activateTarget} onOpenChange={(o) => (!o ? setActivateTarget(null) : null)}>
+        <DialogContent className="max-w-lg max-h-[85vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Activate Employee — {activateTarget?.name}</DialogTitle>
+          </DialogHeader>
+          <p className="text-xs text-muted-foreground">
+            Iska login unban hoga, status active set hoga aur attendance / payroll calculation wapas shuru ho jayegi.
+          </p>
+          {activateTarget?.reasonText || activateTarget?.exitDate ? (
+            <div className="rounded-xl border border-border/60 bg-muted/40 p-2.5 text-xs text-muted-foreground space-y-0.5">
+              {activateTarget.reasonText ? (
+                <p>Pichhla Deactivation Reason: <span className="font-medium text-foreground">{activateTarget.reasonText}</span></p>
+              ) : null}
+              {activateTarget.exitDate ? (
+                <p>Current Exit Date: <span className="font-medium text-foreground">{activateTarget.exitDate}</span></p>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label>HR Name (Kis HR ne activate kiya) *</Label>
+              <Input
+                placeholder="Enter HR name"
+                value={activateHrName}
+                onChange={(e) => setActivateHrName(e.target.value)}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>
+                {activateTarget?.currentRoles.length
+                  ? "Role(s) (Auto-kept, badalna ho to tick karein)"
+                  : "Role(s) (Purana saved role auto-restore hoga; zaroorat ho to niche select karein)"}
+              </Label>
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-border/60 p-2.5">
+                {EMPLOYEE_ROLE_CHOICES.filter(
+                  (r) => r !== "super_admin" || me?.role === "super_admin",
+                ).map((role) => {
+                  const checked = activateRoles.includes(role);
+                  return (
+                    <label key={role} className="flex cursor-pointer items-center gap-2 text-xs">
+                      <Checkbox
+                        checked={checked}
+                        onCheckedChange={(c) =>
+                          setActivateRoles((prev) =>
+                            c === true ? [...prev, role] : prev.filter((x) => x !== role),
+                          )
+                        }
+                      />
+                      <span>{roleLabel[role] ?? role}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2 text-xs">
+              <Checkbox
+                checked={activateClearExitDate}
+                onCheckedChange={(c) => setActivateClearExitDate(c === true)}
+              />
+              <span>Clear exit date (Attendance aur Auto Payroll wapas count ho)</span>
+            </label>
+          </div>
+          <div className="mt-2 flex justify-end gap-2">
+            <Button variant="ghost" disabled={activateEmp.isPending} onClick={() => setActivateTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={activateEmp.isPending || !activateHrName.trim()}
+              onClick={() =>
+                activateTarget &&
+                activateEmp.mutate({
+                  userId: activateTarget.id,
+                  hrName: activateHrName,
+                  roles: activateRoles,
+                  clearExitDate: activateClearExitDate,
+                })
+              }
+            >
+              {activateEmp.isPending ? "Activating…" : "Confirm Activate & Restore Login"}
             </Button>
           </div>
         </DialogContent>

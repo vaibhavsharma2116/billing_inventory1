@@ -22,6 +22,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import {
+  activateEmployee,
   deleteAppUser,
   listAppUsers,
   resetAppUserPassword,
@@ -30,7 +31,7 @@ import {
   setUserRoles,
   updateAppUser,
 } from "@/lib/admin-users.functions";
-import { isManagerRole, roleLabel, type AppRole } from "@/hooks/useAuth";
+import { isManagerRole, roleLabel, useMe, type AppRole } from "@/hooks/useAuth";
 
 const ROLES: { value: string; label: string }[] = [
   "salesman",
@@ -58,9 +59,12 @@ type Network = {
 };
 
 export function CompanyDirectory() {
+  const { data: me } = useMe();
   const qc = useQueryClient();
   const list = useServerFn(listAppUsers);
+  const activateFn = useServerFn(activateEmployee);
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
   const [openId, setOpenId] = useState<string | null>(null);
 
   const { data: users, isLoading, error } = useQuery({
@@ -84,19 +88,61 @@ export function CompanyDirectory() {
     },
   });
 
+  const statusCounts = useMemo(() => {
+    const rows = users ?? [];
+    let active = 0;
+    let inactive = 0;
+    for (const u of rows) {
+      if (u.isDeactivated) inactive++;
+      else active++;
+    }
+    return { all: rows.length, active, inactive };
+  }, [users]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const rows = users ?? [];
+    const rows = (users ?? []).filter((u) => {
+      if (statusFilter === "inactive") return u.isDeactivated;
+      if (statusFilter === "active") return !u.isDeactivated;
+      return true;
+    });
     if (!q) return rows;
     return rows.filter((u) =>
-      [u.fullName, u.email, u.phone, u.role, ...(u.roles ?? [])]
+      [u.fullName, u.email, u.phone, u.role, ...(u.roles ?? []), ...(u.suggestedRoles ?? []), u.status]
         .some((v) => (v ?? "").toLowerCase().includes(q)),
     );
-  }, [users, search]);
+  }, [users, search, statusFilter]);
 
   const { paged, bar } = usePager(filtered);
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ["admin-app-users"] });
+  const invalidate = () => {
+    qc.invalidateQueries({ queryKey: ["admin-app-users"] });
+    qc.invalidateQueries({ queryKey: ["hr-workspace"] });
+  };
+
+  const activateMut = useMutation({
+    mutationFn: async (v: { userId: string; roles?: AppRole[] }) =>
+      activateFn({
+        data: {
+          userId: v.userId,
+          hrName: (me?.profile?.full_name ?? "").trim() || "Admin",
+          roles: v.roles?.length ? v.roles : undefined,
+          clearExitDate: true,
+        },
+      }),
+    onSuccess: (res) => {
+      const roleNames = (res.restoredRoles ?? [])
+        .map((r) => roleLabel[r as AppRole] ?? r)
+        .join(", ");
+      toast.success(
+        roleNames
+          ? `User activated (${roleNames}) & login restored`
+          : "User activated & login restored",
+      );
+      invalidate();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
 
   const exportPdf = () => {
     downloadReportPdf({
@@ -135,6 +181,23 @@ export function CompanyDirectory() {
             onChange={(e) => setSearch(e.target.value)}
             className="min-w-[220px] flex-1"
           />
+          <div className="flex items-center gap-1 rounded-xl border border-border/60 p-1">
+            {(["all", "active", "inactive"] as const).map((st) => (
+              <Button
+                key={st}
+                size="sm"
+                variant={statusFilter === st ? "default" : "ghost"}
+                className="h-7 px-2.5 text-xs"
+                onClick={() => setStatusFilter(st)}
+              >
+                {st === "all"
+                  ? `All (${statusCounts.all})`
+                  : st === "active"
+                    ? `Active (${statusCounts.active})`
+                    : `Inactive (${statusCounts.inactive})`}
+              </Button>
+            ))}
+          </div>
           <Button variant="outline" onClick={exportPdf} disabled={filtered.length === 0}>
             <Download className="mr-1 size-3.5" /> Download PDF
           </Button>
@@ -156,16 +219,48 @@ export function CompanyDirectory() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {(u.roles?.length ? u.roles : [u.role]).map((r) => (
-                    <Badge key={r} variant="secondary">{roleLabel[r as AppRole] ?? r}</Badge>
+                  {u.isDeactivated ? (
+                    <Badge variant="destructive">Inactive / Login Blocked</Badge>
+                  ) : null}
+                  {(u.roles?.length
+                    ? u.roles
+                    : u.role && u.role !== "—"
+                      ? [u.role]
+                      : (u.suggestedRoles ?? [])
+                  ).map((r) => (
+                    <Badge key={r} variant={u.roles?.length ? "secondary" : "outline"}>
+                      {roleLabel[r as AppRole] ?? r}
+                      {!u.roles?.length ? " (saved)" : ""}
+                    </Badge>
                   ))}
+                  {u.isDeactivated &&
+                  (!(u.roles ?? []).includes("super_admin") || me?.role === "super_admin") ? (
+                    <Button
+                      size="sm"
+                      variant="default"
+                      disabled={activateMut.isPending}
+                      onClick={() => {
+                        const candidateRoles = (u.roles?.length
+                          ? u.roles
+                          : u.suggestedRoles ?? []) as AppRole[];
+                        if (!candidateRoles.length) {
+                          setOpenId(u.id);
+                          toast.info("Role select karke 'Save & Activate User' dabayein");
+                          return;
+                        }
+                        activateMut.mutate({ userId: u.id, roles: candidateRoles });
+                      }}
+                    >
+                      Activate
+                    </Button>
+                  ) : null}
                   <Button size="sm" variant="outline" onClick={() => setOpenId(openId === u.id ? null : u.id)}>
                     {openId === u.id ? "Close" : "Edit"}
                   </Button>
                 </div>
               </div>
               {openId === u.id ? (
-                <UserEditor user={u} users={users ?? []} network={network} onDone={invalidate} />
+                <UserEditor user={u} users={users ?? []} network={network} hrName={(me?.profile?.full_name ?? "").trim() || "Admin"} onDone={invalidate} />
               ) : null}
             </div>
           ))}
@@ -194,11 +289,13 @@ function UserEditor({
   user,
   users,
   network,
+  hrName,
   onDone,
 }: {
   user: AppUser;
   users: AppUser[];
   network: Network | undefined;
+  hrName: string;
   onDone: () => void;
 }) {
   const updateFn = useServerFn(updateAppUser);
@@ -207,11 +304,14 @@ function UserEditor({
   const managerFn = useServerFn(setUserManager);
   const resetFn = useServerFn(resetAppUserPassword);
   const removeFn = useServerFn(deleteAppUser);
+  const activateFn = useServerFn(activateEmployee);
 
   const [fullName, setFullName] = useState(user.fullName ?? "");
   const [email, setEmail] = useState(user.email ?? "");
   const [phone, setPhone] = useState(user.phone ?? "");
-  const [roles, setRoles] = useState<string[]>(user.roles?.length ? user.roles : [user.role]);
+  const [roles, setRoles] = useState<string[]>(
+    user.roles?.length ? user.roles : (user.suggestedRoles ?? []),
+  );
   const [distributorId, setDistributorId] = useState(user.distributorId ?? "");
   const [csaId, setCsaId] = useState(user.csaId ?? "");
   const [depotId, setDepotId] = useState(user.depotId ?? "");
@@ -221,23 +321,25 @@ function UserEditor({
   const toggle = (r: string) =>
     setRoles((cur) => (cur.includes(r) ? cur.filter((x) => x !== r) : [...cur, r]));
 
+  const applyEdits = async () => {
+    await updateFn({
+      data: { id: user.id, email: email.trim(), fullName: fullName.trim(), phone: phone.trim() || null },
+    });
+    await rolesFn({ data: { id: user.id, roles: roles as ["salesman"] } });
+    await mappingFn({
+      data: {
+        id: user.id,
+        distributorId: distributorId || null,
+        csaId: csaId || null,
+        depotId: depotId || null,
+      },
+    });
+    await managerFn({ data: { id: user.id, reportsTo: reportsTo === "none" ? null : reportsTo } });
+    if (password) await resetFn({ data: { id: user.id, password } });
+  };
+
   const save = useMutation({
-    mutationFn: async () => {
-      await updateFn({
-        data: { id: user.id, email: email.trim(), fullName: fullName.trim(), phone: phone.trim() || null },
-      });
-      await rolesFn({ data: { id: user.id, roles: roles as ["salesman"] } });
-      await mappingFn({
-        data: {
-          id: user.id,
-          distributorId: distributorId || null,
-          csaId: csaId || null,
-          depotId: depotId || null,
-        },
-      });
-      await managerFn({ data: { id: user.id, reportsTo: reportsTo === "none" ? null : reportsTo } });
-      if (password) await resetFn({ data: { id: user.id, password } });
-    },
+    mutationFn: applyEdits,
     onSuccess: () => {
       toast.success("User updated");
       setPassword("");
@@ -250,6 +352,26 @@ function UserEditor({
     mutationFn: async () => removeFn({ data: { id: user.id } }),
     onSuccess: () => {
       toast.success("User removed");
+      onDone();
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const activateFromEditor = useMutation({
+    mutationFn: async () => {
+      await applyEdits();
+      return activateFn({
+        data: {
+          userId: user.id,
+          hrName,
+          roles: (roles.length ? roles : undefined) as AppRole[] | undefined,
+          clearExitDate: true,
+        },
+      });
+    },
+    onSuccess: () => {
+      toast.success("User updated, activated & login restored");
+      setPassword("");
       onDone();
     },
     onError: (e: Error) => toast.error(e.message),
@@ -309,9 +431,19 @@ function UserEditor({
       <Field label="New password (optional)" value={password} onChange={setPassword} />
 
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={save.isPending || roles.length === 0} onClick={() => save.mutate()}>
+        <Button size="sm" disabled={save.isPending || activateFromEditor.isPending || roles.length === 0} onClick={() => save.mutate()}>
           {save.isPending ? "Saving…" : "Save changes"}
         </Button>
+        {user.isDeactivated ? (
+          <Button
+            size="sm"
+            variant="default"
+            disabled={activateFromEditor.isPending || save.isPending || roles.length === 0}
+            onClick={() => activateFromEditor.mutate()}
+          >
+            {activateFromEditor.isPending ? "Activating…" : "Save & Activate User"}
+          </Button>
+        ) : null}
         <Button size="sm" variant="ghost" disabled={remove.isPending} onClick={() => remove.mutate()}>
           Remove user
         </Button>
