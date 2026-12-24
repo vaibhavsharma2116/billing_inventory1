@@ -43,6 +43,7 @@ import {
   Package,
   Search,
   Store,
+  X,
 } from "lucide-react";
 
 const CHART_COLORS = [
@@ -129,14 +130,117 @@ export function SkuStockIntelligence({
   const summary = data?.summary;
   const skuPerformance = data?.skuPerformance ?? [];
   const entities = data?.entities ?? [];
+  const selectedEntity = useMemo(
+    () => (entityFilter !== "all" ? entities.find((e) => e.id === entityFilter) : undefined),
+    [entities, entityFilter],
+  );
+  const hasGlobalFilter =
+    Boolean(search.trim()) ||
+    zoneFilter !== "all" ||
+    catFilter !== "all" ||
+    entityFilter !== "all";
 
   const entityOptions = useMemo(() => {
     return entities.filter((e) => zoneFilter === "all" || e.zone === zoneFilter);
   }, [entities, zoneFilter]);
 
+  const matchesSaleEntity = (
+    r: SkuStockReportData["saleSkuDateWise"][number],
+  ): boolean => {
+    if (entityFilter === "all") return true;
+    if (r.entityId && r.entityId === entityFilter) return true;
+    if (r.distributorEntityId && r.distributorEntityId === entityFilter) return true;
+    if (selectedEntity && r.clientName && r.clientName === selectedEntity.name) return true;
+    return false;
+  };
+
+  const filteredSaleRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (data?.saleSkuDateWise ?? []).filter((r) => {
+      if (zoneFilter !== "all" && r.clientZone !== zoneFilter && r.empZone !== zoneFilter) return false;
+      if (catFilter !== "all" && r.category !== catFilter) return false;
+      if (!matchesSaleEntity(r)) return false;
+      if (!q) return true;
+      return [
+        r.empName,
+        r.clientName,
+        r.distributorName,
+        r.category,
+        r.uniqueCode,
+        r.productName,
+        r.variantName,
+        r.shadeName,
+        r.shadeNumber,
+        r.barcode,
+      ].some((v) => v.toLowerCase().includes(q));
+    });
+  }, [data?.saleSkuDateWise, zoneFilter, catFilter, entityFilter, selectedEntity, search]);
+
   const filteredSkus = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return skuPerformance.filter((s) => {
+    let baseList = skuPerformance;
+
+    if (zoneFilter !== "all" || entityFilter !== "all") {
+      const storeTracker = new Map<string, Set<string>>();
+      const map = new Map(
+        skuPerformance.map((s) => [
+          s.id,
+          {
+            ...s,
+            baQty: 0,
+            baActualValue: 0,
+            baMrpValue: 0,
+            secondaryQty: 0,
+            secondaryActualValue: 0,
+            secondaryMrpValue: 0,
+            primaryQty: 0,
+            primaryActualValue: 0,
+            primaryMrpValue: 0,
+            totalQty: 0,
+            totalActualValue: 0,
+            totalMrpValue: 0,
+            contributionPct: 0,
+            activeStoresCount: 0,
+          },
+        ]),
+      );
+
+      for (const r of data?.saleSkuDateWise ?? []) {
+        if (zoneFilter !== "all" && r.clientZone !== zoneFilter && r.empZone !== zoneFilter) continue;
+        if (!matchesSaleEntity(r)) continue;
+        const row = [...map.values()].find(
+          (item) => item.sku === r.uniqueCode || item.id.slice(0, 8).toUpperCase() === r.productId,
+        );
+        if (!row) continue;
+        if (r.source === "BA Counter") {
+          row.baQty += r.saleQty;
+          row.baActualValue += r.saleAmount;
+          row.baMrpValue += r.mrpSaleAmount;
+        } else {
+          row.secondaryQty += r.saleQty;
+          row.secondaryActualValue += r.saleAmount;
+          row.secondaryMrpValue += r.mrpSaleAmount;
+        }
+        row.totalQty += r.saleQty;
+        row.totalActualValue += r.saleAmount;
+        row.totalMrpValue += r.mrpSaleAmount;
+        const stSet = storeTracker.get(row.id) ?? new Set<string>();
+        stSet.add(r.entityId || r.clientId || r.clientName);
+        storeTracker.set(row.id, stSet);
+      }
+
+      const sliceTotalMrp = [...map.values()].reduce((s, r) => s + r.totalMrpValue, 0);
+      baseList = [...map.values()]
+        .map((r) => ({
+          ...r,
+          activeStoresCount: storeTracker.get(r.id)?.size ?? 0,
+          contributionPct:
+            sliceTotalMrp > 0 ? Number(((r.totalMrpValue * 100) / sliceTotalMrp).toFixed(2)) : 0,
+        }))
+        .sort((a, b) => b.totalMrpValue - a.totalMrpValue || b.totalQty - a.totalQty);
+    }
+
+    return baseList.filter((s) => {
       if (catFilter !== "all" && s.category !== catFilter) return false;
       if (skuFilterMode === "selling" && s.totalQty <= 0) return false;
       if (skuFilterMode === "zero" && s.totalQty > 0) return false;
@@ -145,20 +249,68 @@ export function SkuStockIntelligence({
         v.toLowerCase().includes(q),
       );
     });
-  }, [skuPerformance, search, catFilter, skuFilterMode]);
+  }, [skuPerformance, data?.saleSkuDateWise, search, zoneFilter, catFilter, entityFilter, selectedEntity, skuFilterMode]);
 
   const filteredCatRows = useMemo(() => {
     const q = search.trim().toLowerCase();
+
+    if (catLevel === "company") {
+      let rows: SkuStockReportData["categoryCompany"] = [];
+      if (zoneFilter === "all" && entityFilter === "all") {
+        rows = data?.categoryCompany ?? [];
+      } else {
+        const grouped = new Map<string, SkuStockReportData["categoryCompany"][number]>();
+        for (const r of data?.categoryByEntity ?? []) {
+          if (zoneFilter !== "all" && r.zone !== zoneFilter) continue;
+          if (entityFilter !== "all" && r.entityId !== entityFilter) continue;
+          const prev = grouped.get(r.category) ?? {
+            category: r.category,
+            skuCount: 0,
+            baQty: 0,
+            baMrpValue: 0,
+            baActualValue: 0,
+            orderQty: 0,
+            orderMrpValue: 0,
+            orderActualValue: 0,
+            totalQty: 0,
+            totalMrpValue: 0,
+            sharePct: 0,
+          };
+          prev.skuCount = Math.max(prev.skuCount, r.skuCount);
+          prev.baQty += r.baQty;
+          prev.baMrpValue += r.baMrpValue;
+          prev.baActualValue += r.baActualValue;
+          prev.orderQty += r.orderQty;
+          prev.orderMrpValue += r.orderMrpValue;
+          prev.orderActualValue += r.orderActualValue;
+          prev.totalQty += r.totalQty;
+          prev.totalMrpValue += r.totalMrpValue;
+          grouped.set(r.category, prev);
+        }
+        const totalSlice = [...grouped.values()].reduce((s, r) => s + r.totalMrpValue, 0);
+        rows = [...grouped.values()]
+          .map((r) => ({
+            ...r,
+            sharePct: totalSlice > 0 ? Number(((r.totalMrpValue * 100) / totalSlice).toFixed(2)) : 0,
+          }))
+          .sort((a, b) => b.totalMrpValue - a.totalMrpValue);
+      }
+
+      return rows.filter((r) => {
+        if (catFilter !== "all" && r.category !== catFilter) return false;
+        if (!q) return true;
+        return r.category.toLowerCase().includes(q);
+      });
+    }
+
     const source =
-      catLevel === "company"
-        ? data?.categoryCompany ?? []
-        : catLevel === "zone"
-          ? data?.categoryByZone ?? []
-          : data?.categoryByEntity ?? [];
+      catLevel === "zone" && entityFilter === "all"
+        ? data?.categoryByZone ?? []
+        : data?.categoryByEntity ?? [];
     return source.filter((r) => {
       if (catFilter !== "all" && r.category !== catFilter) return false;
-      if (zoneFilter !== "all" && r.zone && r.zone !== zoneFilter) return false;
-      if (entityFilter !== "all" && r.entityId && r.entityId !== entityFilter) return false;
+      if (zoneFilter !== "all" && r.zone !== zoneFilter) return false;
+      if (entityFilter !== "all" && r.entityId !== entityFilter) return false;
       if (!q) return true;
       return [r.category, r.zone ?? "", r.state ?? "", r.entityName ?? ""].some((v) =>
         v.toLowerCase().includes(q),
@@ -166,21 +318,122 @@ export function SkuStockIntelligence({
     });
   }, [data, catLevel, catFilter, zoneFilter, entityFilter, search]);
 
+  const catChartData = useMemo(() => {
+    if (catLevel === "company") {
+      return filteredCatRows.map((r) => ({
+        label: r.category,
+        totalMrpValue: r.totalMrpValue,
+      }));
+    }
+    if (catLevel === "zone" && zoneFilter === "all" && entityFilter === "all") {
+      const byZone = new Map<string, number>();
+      for (const r of filteredCatRows) {
+        const z = r.zone || "OTHER";
+        byZone.set(z, (byZone.get(z) ?? 0) + r.totalMrpValue);
+      }
+      return [...byZone.entries()]
+        .map(([label, totalMrpValue]) => ({ label, totalMrpValue }))
+        .sort((a, b) => b.totalMrpValue - a.totalMrpValue);
+    }
+    if (catLevel === "entity" && entityFilter === "all") {
+      const byEnt = new Map<string, number>();
+      for (const r of filteredCatRows) {
+        const nm = r.entityName || "Store";
+        byEnt.set(nm, (byEnt.get(nm) ?? 0) + r.totalMrpValue);
+      }
+      return [...byEnt.entries()]
+        .map(([label, totalMrpValue]) => ({ label, totalMrpValue }))
+        .sort((a, b) => b.totalMrpValue - a.totalMrpValue)
+        .slice(0, 12);
+    }
+    return filteredCatRows.map((r) => ({
+      label: r.category,
+      totalMrpValue: r.totalMrpValue,
+    }));
+  }, [filteredCatRows, catLevel, zoneFilter, entityFilter]);
+
   const filteredMovements = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (stockView === "consolidated") {
-      const base =
-        stockScope === "ba"
-          ? data?.baConsolidatedMovement ?? []
-          : data?.partyConsolidatedMovement ?? [];
-      return base.filter((r) => {
-        if (catFilter !== "all" && r.category !== catFilter) return false;
-        if (!q) return true;
-        return [r.name, r.sku, r.category, r.barcode, r.shadeName, r.shadeNumber].some((v) =>
-          v.toLowerCase().includes(q),
-        );
-      });
+      if (zoneFilter === "all" && entityFilter === "all") {
+        const base =
+          stockScope === "ba"
+            ? data?.baConsolidatedMovement ?? []
+            : data?.partyConsolidatedMovement ?? [];
+        return base.filter((r) => {
+          if (catFilter !== "all" && r.category !== catFilter) return false;
+          if (!q) return true;
+          return [r.name, r.sku, r.category, r.barcode, r.shadeName, r.shadeNumber].some((v) =>
+            v.toLowerCase().includes(q),
+          );
+        });
+      }
+
+      const bySku = new Map<string, SkuStockReportData["baConsolidatedMovement"][number]>();
+      for (const r of data?.entitySkuMovements ?? []) {
+        if (stockScope === "ba" ? r.entityKind !== "store" : r.entityKind === "store") continue;
+        if (zoneFilter !== "all" && r.zone !== zoneFilter) continue;
+        if (entityFilter !== "all" && r.entityId !== entityFilter) continue;
+        if (catFilter !== "all" && r.category !== catFilter) continue;
+        if (
+          q &&
+          ![
+            r.name,
+            r.sku,
+            r.category,
+            r.barcode,
+            r.shadeName,
+            r.shadeNumber,
+            r.entityName,
+            r.city,
+            r.state,
+          ].some((v) => v.toLowerCase().includes(q))
+        ) {
+          continue;
+        }
+        const prev = bySku.get(r.id) ?? {
+          id: r.id,
+          sku: r.sku,
+          name: r.name,
+          category: r.category,
+          mrp: r.mrp,
+          ptr: r.ptr,
+          pts: r.pts,
+          csaRate: r.csaRate,
+          packingSize: r.packingSize,
+          barcode: r.barcode,
+          shadeName: r.shadeName,
+          shadeNumber: r.shadeNumber,
+          openingQty: 0,
+          openingMrp: 0,
+          purchaseQty: 0,
+          purchaseMrp: 0,
+          salesQty: 0,
+          salesMrp: 0,
+          closingQty: 0,
+          closingMrp: 0,
+          salesContributionPct: 0,
+        };
+        prev.openingQty += r.openingQty;
+        prev.openingMrp += r.openingMrp;
+        prev.purchaseQty += r.purchaseQty;
+        prev.purchaseMrp += r.purchaseMrp;
+        prev.salesQty += r.salesQty;
+        prev.salesMrp += r.salesMrp;
+        prev.closingQty += r.closingQty;
+        prev.closingMrp += r.closingMrp;
+        bySku.set(r.id, prev);
+      }
+      const totalSliceSales = [...bySku.values()].reduce((s, r) => s + r.salesMrp, 0);
+      return [...bySku.values()]
+        .map((r) => ({
+          ...r,
+          salesContributionPct:
+            totalSliceSales > 0 ? Number(((r.salesMrp * 100) / totalSliceSales).toFixed(2)) : 0,
+        }))
+        .sort((a, b) => b.salesMrp - a.salesMrp || b.closingMrp - a.closingMrp);
     }
+
     return (data?.entitySkuMovements ?? []).filter((r) => {
       if (stockScope === "ba" ? r.entityKind !== "store" : r.entityKind === "store") return false;
       if (zoneFilter !== "all" && r.zone !== zoneFilter) return false;
@@ -203,39 +456,178 @@ export function SkuStockIntelligence({
 
   const filteredEntities = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return entities.filter((e) => {
+    let baseList = entities;
+
+    if (catFilter !== "all") {
+      const catStats = new Map<
+        string,
+        {
+          baQty: number;
+          baMrpValue: number;
+          baActualValue: number;
+          orderQty: number;
+          orderMrpValue: number;
+          orderActualValue: number;
+          closingQty: number;
+          closingMrp: number;
+        }
+      >();
+      const blankStat = () => ({
+        baQty: 0,
+        baMrpValue: 0,
+        baActualValue: 0,
+        orderQty: 0,
+        orderMrpValue: 0,
+        orderActualValue: 0,
+        closingQty: 0,
+        closingMrp: 0,
+      });
+      for (const c of data?.categoryByEntity ?? []) {
+        if (c.category !== catFilter || !c.entityId) continue;
+        const st = catStats.get(c.entityId) ?? blankStat();
+        st.baQty += c.baQty;
+        st.baMrpValue += c.baMrpValue;
+        st.baActualValue += c.baActualValue;
+        st.orderQty += c.orderQty;
+        st.orderMrpValue += c.orderMrpValue;
+        st.orderActualValue += c.orderActualValue;
+        catStats.set(c.entityId, st);
+      }
+      for (const m of data?.entitySkuMovements ?? []) {
+        if (m.category !== catFilter) continue;
+        const st = catStats.get(m.entityId) ?? blankStat();
+        st.closingQty += m.closingQty;
+        st.closingMrp += m.closingMrp;
+        catStats.set(m.entityId, st);
+      }
+
+      baseList = entities
+        .filter((e) => entityFilter === e.id || catStats.has(e.id))
+        .map((e) => {
+          const st = catStats.get(e.id);
+          return {
+            ...e,
+            baQty: st?.baQty ?? 0,
+            baMrpValue: st?.baMrpValue ?? 0,
+            baActualValue: st?.baActualValue ?? 0,
+            orderQty: st?.orderQty ?? 0,
+            orderMrpValue: st?.orderMrpValue ?? 0,
+            orderActualValue: st?.orderActualValue ?? 0,
+            closingStockQty: st?.closingQty ?? 0,
+            closingStockMrp: st?.closingMrp ?? 0,
+          };
+        })
+        .sort(
+          (a, b) =>
+            b.baMrpValue + b.orderMrpValue - (a.baMrpValue + a.orderMrpValue) ||
+            b.closingStockMrp - a.closingStockMrp,
+        );
+    }
+
+    return baseList.filter((e) => {
       if (zoneFilter !== "all" && e.zone !== zoneFilter) return false;
+      if (entityFilter !== "all" && e.id !== entityFilter) return false;
       if (!q) return true;
       return [e.name, e.city, e.state, e.zone, e.distributorName, e.subType].some((v) =>
         v.toLowerCase().includes(q),
       );
     });
-  }, [entities, zoneFilter, search]);
+  }, [entities, data?.categoryByEntity, data?.entitySkuMovements, zoneFilter, entityFilter, catFilter, search]);
 
-  const filteredSaleRows = useMemo(() => {
+  const kpis = useMemo(() => {
+    if (!hasGlobalFilter && summary) {
+      const tSku = skuPerformance[0] && skuPerformance[0].totalQty > 0 ? skuPerformance[0] : null;
+      const tCat = data?.categoryCompany?.[0] ?? null;
+      return {
+        combinedMrpSales: summary.combinedMrpSales,
+        combinedQty: summary.combinedQty,
+        baQty: summary.baQty,
+        secondaryQty: summary.secondaryQty,
+        baClosingMrp: summary.baClosingMrp,
+        baClosingQty: summary.baClosingQty,
+        baPurchaseQty: summary.baPurchaseQty,
+        partyClosingMrp: summary.partyClosingMrp,
+        partyClosingQty: summary.partyClosingQty,
+        partiesCount: summary.totalPartiesCount,
+        activeSellingSkus: summary.activeSellingSkus,
+        totalSkus: summary.totalSkus,
+        topSku: tSku,
+        topCategory: tCat,
+      };
+    }
+
+    const sellingSkus = filteredSkus.filter((s) => s.totalQty > 0);
+    const baQty = filteredSkus.reduce((s, r) => s + r.baQty, 0);
+    const secondaryQty = filteredSkus.reduce((s, r) => s + r.secondaryQty, 0);
+    const combinedMrpSales = filteredSkus.reduce((s, r) => s + r.totalMrpValue, 0);
+
+    let baClosingQty = 0;
+    let baClosingMrp = 0;
+    let baPurchaseQty = 0;
+    let partyClosingQty = 0;
+    let partyClosingMrp = 0;
+    const partySet = new Set<string>();
+
     const q = search.trim().toLowerCase();
-    return (data?.saleSkuDateWise ?? []).filter((r) => {
-      if (zoneFilter !== "all" && r.clientZone !== zoneFilter && r.empZone !== zoneFilter) return false;
-      if (catFilter !== "all" && r.category !== catFilter) return false;
-      if (entityFilter !== "all" && r.clientName && entities.find((e) => e.id === entityFilter)?.name !== r.clientName) {
-        return false;
+    for (const m of data?.entitySkuMovements ?? []) {
+      if (zoneFilter !== "all" && m.zone !== zoneFilter) continue;
+      if (entityFilter !== "all" && m.entityId !== entityFilter) continue;
+      if (catFilter !== "all" && m.category !== catFilter) continue;
+      if (
+        q &&
+        ![m.name, m.sku, m.category, m.barcode, m.shadeName, m.shadeNumber, m.entityName, m.city, m.state].some(
+          (v) => v.toLowerCase().includes(q),
+        )
+      ) {
+        continue;
       }
-      if (!q) return true;
-      return [
-        r.empName,
-        r.clientName,
-        r.distributorName,
-        r.category,
-        r.uniqueCode,
-        r.productName,
-        r.variantName,
-        r.barcode,
-      ].some((v) => v.toLowerCase().includes(q));
-    });
-  }, [data?.saleSkuDateWise, zoneFilter, catFilter, entityFilter, entities, search]);
+      if (m.entityKind === "store") {
+        baClosingQty += m.closingQty;
+        baClosingMrp += m.closingMrp;
+        baPurchaseQty += m.purchaseQty;
+      } else {
+        partyClosingQty += m.closingQty;
+        partyClosingMrp += m.closingMrp;
+        partySet.add(m.entityId);
+      }
+    }
 
-  const topSku = skuPerformance[0] && skuPerformance[0].totalQty > 0 ? skuPerformance[0] : null;
-  const topCategory = data?.categoryCompany?.[0] ?? null;
+    // Aggregate top category from filtered SKUs for exact accuracy across all filter combos
+    const catTotals = new Map<string, number>();
+    for (const s of sellingSkus) {
+      catTotals.set(s.category, (catTotals.get(s.category) ?? 0) + s.totalMrpValue);
+    }
+    const sortedCats = [...catTotals.entries()].sort((a, b) => b[1] - a[1]);
+    const topCatEntry = sortedCats[0];
+    const tCat = topCatEntry
+      ? {
+          category: topCatEntry[0],
+          totalMrpValue: topCatEntry[1],
+          sharePct:
+            combinedMrpSales > 0 ? Number(((topCatEntry[1] * 100) / combinedMrpSales).toFixed(2)) : 0,
+        }
+      : null;
+
+    return {
+      combinedMrpSales,
+      combinedQty: baQty + secondaryQty,
+      baQty,
+      secondaryQty,
+      baClosingMrp,
+      baClosingQty,
+      baPurchaseQty,
+      partyClosingMrp,
+      partyClosingQty,
+      partiesCount: partySet.size,
+      activeSellingSkus: sellingSkus.length,
+      totalSkus: filteredSkus.length,
+      topSku: sellingSkus[0] ?? null,
+      topCategory: tCat,
+    };
+  }, [hasGlobalFilter, summary, skuPerformance, data, filteredSkus, search, zoneFilter, catFilter, entityFilter]);
+
+  const topSku = kpis.topSku;
+  const topCategory = kpis.topCategory;
 
   const exportFullExcel = async () => {
     if (!data) return;
@@ -332,7 +724,7 @@ export function SkuStockIntelligence({
         "SaleSKUDateWise",
       );
 
-      // Sheet 2: Consolidated Stock Movement (Qty + MRP Value)
+      // Sheet 2: Consolidated Stock Movement (respects active filters)
       const stockHead = [
         "SKU Code",
         "Product Name",
@@ -351,7 +743,7 @@ export function SkuStockIntelligence({
         "Closing MRP Value",
         "Sales Contribution %",
       ];
-      const baMov = data.baConsolidatedMovement.map((r) => [
+      const baMov = filteredMovements.map((r) => [
         r.sku,
         r.name,
         r.category,
@@ -371,11 +763,11 @@ export function SkuStockIntelligence({
       ]);
       XLSX.utils.book_append_sheet(
         wb,
-        XLSX.utils.aoa_to_sheet([["Store / BA Stock Movement (Consolidated)"], [periodBanner], stockHead, ...baMov]),
+        XLSX.utils.aoa_to_sheet([["Store / BA Stock Movement"], [periodBanner], stockHead, ...baMov]),
         "Store_Stock_Movement",
       );
 
-      // Sheet 3: Store-Wise Stock Movement
+      // Sheet 3: Store-Wise Stock Movement (filtered)
       const storeMovHead = [
         "Store / Party",
         "Type",
@@ -384,36 +776,52 @@ export function SkuStockIntelligence({
         "City",
         ...stockHead,
       ];
-      const storeMovRows = data.entitySkuMovements.map((r) => [
-        r.entityName,
-        r.entityKind,
-        r.zone,
-        r.state,
-        r.city,
-        r.sku,
-        r.name,
-        r.category,
-        r.shadeNumber,
-        r.shadeName,
-        r.barcode,
-        r.mrp,
-        r.openingQty,
-        r.openingMrp,
-        r.purchaseQty,
-        r.purchaseMrp,
-        r.salesQty,
-        r.salesMrp,
-        r.closingQty,
-        r.closingMrp,
-        r.salesContributionPct,
-      ]);
+      const qExp = search.trim().toLowerCase();
+      const storeMovRows = data.entitySkuMovements
+        .filter((r) => {
+          if (zoneFilter !== "all" && r.zone !== zoneFilter) return false;
+          if (entityFilter !== "all" && r.entityId !== entityFilter) return false;
+          if (catFilter !== "all" && r.category !== catFilter) return false;
+          if (
+            qExp &&
+            ![r.name, r.sku, r.category, r.barcode, r.shadeName, r.shadeNumber, r.entityName, r.city, r.state].some(
+              (v) => v.toLowerCase().includes(qExp),
+            )
+          ) {
+            return false;
+          }
+          return true;
+        })
+        .map((r) => [
+          r.entityName,
+          r.entityKind,
+          r.zone,
+          r.state,
+          r.city,
+          r.sku,
+          r.name,
+          r.category,
+          r.shadeNumber,
+          r.shadeName,
+          r.barcode,
+          r.mrp,
+          r.openingQty,
+          r.openingMrp,
+          r.purchaseQty,
+          r.purchaseMrp,
+          r.salesQty,
+          r.salesMrp,
+          r.closingQty,
+          r.closingMrp,
+          r.salesContributionPct,
+        ]);
       XLSX.utils.book_append_sheet(
         wb,
         XLSX.utils.aoa_to_sheet([["Store & Party-Wise SKU Movement"], [periodBanner], storeMovHead, ...storeMovRows]),
         "StoreWise_SKU_Movement",
       );
 
-      // Sheet 4: SKU Contribution & Master
+      // Sheet 4: SKU Contribution & Master (filtered)
       const skuHead = [
         "SKU Code",
         "Product Name",
@@ -438,7 +846,7 @@ export function SkuStockIntelligence({
           ["SKU Performance & Contribution %"],
           [periodBanner],
           skuHead,
-          ...skuPerformance.map((s) => [
+          ...filteredSkus.map((s) => [
             s.sku,
             s.name,
             s.category,
@@ -460,7 +868,7 @@ export function SkuStockIntelligence({
         "SKU_Contribution",
       );
 
-      // Sheet 5: Category Wise (Company + Zone)
+      // Sheet 5: Category Wise (Filtered + Zone)
       const catHead = [
         "Category",
         "Zone",
@@ -479,9 +887,9 @@ export function SkuStockIntelligence({
           ["Category-Wise MRP Sales"],
           [periodBanner],
           catHead,
-          ...data.categoryCompany.map((c) => [
+          ...filteredCatRows.map((c) => [
             c.category,
-            "ALL INDIA",
+            c.zone ?? (zoneFilter !== "all" ? zoneFilter : "ALL INDIA"),
             c.skuCount,
             c.baQty,
             c.baMrpValue,
@@ -494,18 +902,24 @@ export function SkuStockIntelligence({
           [],
           ["Zone-Wise Category Breakdown"],
           catHead,
-          ...data.categoryByZone.map((c) => [
-            c.category,
-            c.zone ?? "OTHER",
-            c.skuCount,
-            c.baQty,
-            c.baMrpValue,
-            c.orderQty,
-            c.orderMrpValue,
-            c.totalQty,
-            c.totalMrpValue,
-            c.sharePct,
-          ]),
+          ...data.categoryByZone
+            .filter(
+              (c) =>
+                (zoneFilter === "all" || c.zone === zoneFilter) &&
+                (catFilter === "all" || c.category === catFilter),
+            )
+            .map((c) => [
+              c.category,
+              c.zone ?? "OTHER",
+              c.skuCount,
+              c.baQty,
+              c.baMrpValue,
+              c.orderQty,
+              c.orderMrpValue,
+              c.totalQty,
+              c.totalMrpValue,
+              c.sharePct,
+            ]),
         ]),
         "Category_MRP_Sales",
       );
@@ -526,15 +940,15 @@ export function SkuStockIntelligence({
       title: `SKU, Category & Stock Report (${mgrName})`,
       subtitle: `${mgrRole} • ${fmtDate(from)} → ${fmtDate(to)}${data.isAllIndia ? " • All India" : ""}`,
       meta: [
-        `Total MRP Sales: ${rs(summary?.combinedMrpSales ?? 0)} (${summary?.combinedQty ?? 0} units) | Active SKUs: ${summary?.activeSellingSkus ?? 0}/${summary?.totalSkus ?? 0}`,
-        `BA Stock Movement (MRP): Opening ${rs(summary?.baOpeningMrp ?? 0)} | Recv ${rs(summary?.baPurchaseMrp ?? 0)} | Sales ${rs(summary?.baClosingMrp != null ? summary.baOpeningMrp + summary.baPurchaseMrp - summary.baClosingMrp : 0)} | Closing ${rs(summary?.baClosingMrp ?? 0)}`,
+        `Total MRP Sales: ${rs(kpis.combinedMrpSales)} (${kpis.combinedQty} units) | Active SKUs: ${kpis.activeSellingSkus}/${kpis.totalSkus}`,
+        `BA Counter Closing Stock: ${rs(kpis.baClosingMrp)} (${kpis.baClosingQty} pcs) | Dist/CSA/Depot Stock: ${rs(kpis.partyClosingMrp)} (${kpis.partyClosingQty} pcs)`,
       ],
       tables: [
         {
           title: "Category-Wise MRP Sales & % Contribution",
           head: ["Category", "SKUs", "Units", "MRP Sales", "Share %"],
           align: ["left", "right", "right", "right", "right"],
-          rows: data.categoryCompany.map((c) => [
+          rows: filteredCatRows.map((c) => [
             c.category,
             String(c.skuCount),
             String(c.totalQty),
@@ -546,7 +960,7 @@ export function SkuStockIntelligence({
           title: "Top SKUs & Stock Movement (Store Consolidated)",
           head: ["SKU", "Product / Shade", "MRP", "Open", "Recv", "Sale", "Close", "Close MRP"],
           align: ["left", "left", "right", "right", "right", "right", "right", "right"],
-          rows: data.baConsolidatedMovement.slice(0, 60).map((r) => [
+          rows: filteredMovements.slice(0, 60).map((r) => [
             r.sku,
             `${r.name}${r.shadeName ? ` (${r.shadeName})` : ""}`,
             rs(r.mrp),
@@ -625,25 +1039,25 @@ export function SkuStockIntelligence({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <StatCard
           label="Total MRP Sales"
-          value={compactInr(summary?.combinedMrpSales ?? 0)}
+          value={compactInr(kpis.combinedMrpSales)}
           tone="success"
-          hint={`${summary?.combinedQty ?? 0} units (${summary?.baQty ?? 0} BA + ${summary?.secondaryQty ?? 0} Trade)`}
+          hint={`${kpis.combinedQty} units (${kpis.baQty} BA + ${kpis.secondaryQty} Trade)`}
         />
         <StatCard
           label="BA Counter Closing Stock"
-          value={compactInr(summary?.baClosingMrp ?? 0)}
+          value={compactInr(kpis.baClosingMrp)}
           tone="primary"
-          hint={`${summary?.baClosingQty ?? 0} pcs • Recv ${summary?.baPurchaseQty ?? 0} pcs`}
+          hint={`${kpis.baClosingQty} pcs • Recv ${kpis.baPurchaseQty} pcs`}
         />
         <StatCard
           label="Dist / CSA / Depot Stock"
-          value={compactInr(summary?.partyClosingMrp ?? 0)}
+          value={compactInr(kpis.partyClosingMrp)}
           tone="warning"
-          hint={`${summary?.partyClosingQty ?? 0} pcs across ${summary?.totalPartiesCount ?? 0} parties`}
+          hint={`${kpis.partyClosingQty} pcs across ${kpis.partiesCount} parties`}
         />
         <StatCard
           label="Active Selling SKUs"
-          value={`${summary?.activeSellingSkus ?? 0} / ${summary?.totalSkus ?? 0}`}
+          value={`${kpis.activeSellingSkus} / ${kpis.totalSkus}`}
           hint={topSku ? `Top: ${topSku.sku} (${topSku.contributionPct}%)` : "No sales"}
         />
         <StatCard
@@ -690,19 +1104,46 @@ export function SkuStockIntelligence({
           </SelectContent>
         </Select>
 
-        <Select value={entityFilter} onValueChange={setEntityFilter}>
-          <SelectTrigger className="h-8 w-[200px] bg-background text-xs">
+        <Select
+          value={entityFilter}
+          onValueChange={(val) => {
+            setEntityFilter(val);
+            if (val !== "all") {
+              const picked = entities.find((e) => e.id === val);
+              if (picked) {
+                setStockScope(picked.kind === "store" ? "ba" : "party");
+              }
+            }
+          }}
+        >
+          <SelectTrigger className="h-8 w-[220px] bg-background text-xs">
             <SelectValue placeholder="All Stores / Parties" />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Stores &amp; Parties (Consolidated)</SelectItem>
-            {entityOptions.slice(0, 250).map((e) => (
+            {entityOptions.map((e) => (
               <SelectItem key={e.id} value={e.id}>
                 {e.name} ({e.subType})
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
+
+        {hasGlobalFilter ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => {
+              setSearch("");
+              setZoneFilter("all");
+              setCatFilter("all");
+              setEntityFilter("all");
+            }}
+          >
+            <X className="mr-1 size-3.5" /> Reset
+          </Button>
+        ) : null}
       </div>
 
       {isLoading ? (
@@ -753,27 +1194,33 @@ export function SkuStockIntelligence({
                   ))}
                 </div>
                 <Badge variant="secondary">
-                  Scope: {data?.isAllIndia ? "All India" : "Mapped Team & Stores"}
+                  {hasGlobalFilter
+                    ? `Filtered: ${zoneFilter !== "all" ? zoneFilter : "All Zones"} • ${catFilter !== "all" ? catFilter : "All Categories"}${selectedEntity ? ` • ${selectedEntity.name}` : ""}`
+                    : `Scope: ${data?.isAllIndia ? "All India" : "Mapped Team & Stores"}`}
                 </Badge>
               </div>
 
-              {(data?.categoryCompany ?? []).length > 0 && catLevel === "company" ? (
+              {catChartData.length > 0 ? (
                 <div className="mb-4 h-64 w-full">
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={data!.categoryCompany}>
+                    <BarChart data={catChartData}>
                       <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
-                      <XAxis dataKey="category" tick={{ fontSize: 11 }} />
+                      <XAxis dataKey="label" tick={{ fontSize: 11 }} />
                       <YAxis tick={{ fontSize: 11 }} tickFormatter={(v) => compactInr(Number(v)).replace("₹", "")} />
-                      <Tooltip formatter={(val: number) => inr(val)} />
+                      <Tooltip formatter={(val) => inr(Number(val ?? 0))} />
                       <Bar dataKey="totalMrpValue" name="MRP Sales" radius={[6, 6, 0, 0]}>
-                        {data!.categoryCompany.map((_, idx) => (
+                        {catChartData.map((_, idx) => (
                           <Cell key={idx} fill={CHART_COLORS[idx % CHART_COLORS.length]} />
                         ))}
                       </Bar>
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
-              ) : null}
+              ) : (
+                <div className="mb-4 rounded-xl border border-dashed border-border/70 py-8 text-center text-xs text-muted-foreground">
+                  Selected filter combination me is period me koi category sale record nahi mila.
+                </div>
+              )}
 
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -963,6 +1410,13 @@ export function SkuStockIntelligence({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/60">
+                    {filteredMovements.length === 0 ? (
+                      <tr>
+                        <td colSpan={stockView === "entity" ? 7 : 6} className="px-2 py-8 text-center text-xs text-muted-foreground">
+                          Is filter ya scope me koi stock movement entry nahi mili. Store / Category filter change karke check karein.
+                        </td>
+                      </tr>
+                    ) : null}
                     {filteredMovements.slice(0, 300).map((m, idx) => {
                       const eRow = m as { entityId?: string; entityName?: string; city?: string };
                       return (
@@ -1024,6 +1478,13 @@ export function SkuStockIntelligence({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/60">
+                    {filteredEntities.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-2 py-8 text-center text-xs text-muted-foreground">
+                          Selected Zone / Category / Store filter me koi store ya party record nahi mila.
+                        </td>
+                      </tr>
+                    ) : null}
                     {filteredEntities.slice(0, 300).map((e) => (
                       <tr
                         key={`${e.kind}-${e.id}`}
@@ -1088,6 +1549,13 @@ export function SkuStockIntelligence({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border/60">
+                    {filteredSaleRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="px-2 py-8 text-center text-xs text-muted-foreground">
+                          Selected filter / date range me koi invoice / BA sale entry nahi mili.
+                        </td>
+                      </tr>
+                    ) : null}
                     {filteredSaleRows.slice(0, 200).map((r, i) => (
                       <tr key={`${r.saleId}-${r.uniqueCode}-${i}`}>
                         <td className="whitespace-nowrap px-2 py-1.5">{fmtShortDate(r.saleDate)}</td>

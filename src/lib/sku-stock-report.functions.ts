@@ -149,10 +149,12 @@ export type SaleSkuDateWiseRow = {
   clientState: string;
   clientCity: string;
   clientId: string;
+  entityId?: string | undefined;
   clientName: string;
   clientType: string;
   subType: string;
   distributorId: string;
+  distributorEntityId?: string | undefined;
   distributorName: string;
   distributorType: string;
   category: string;
@@ -791,10 +793,12 @@ export const getSkuStockReport = createServerFn({ method: "GET" })
         clientState: ent.state,
         clientCity: ent.city,
         clientId: shortCode(ent.id),
+        entityId: ent.id,
         clientName: ent.name,
         clientType: "Retailer",
         subType: ent.subType,
         distributorId: shortCode(ent.distributorId),
+        distributorEntityId: ent.distributorId ? `dist:${ent.distributorId}` : "",
         distributorName: ent.distributorName,
         distributorType: ent.distributorId ? "Distributor" : "—",
         category: sku.category,
@@ -894,10 +898,16 @@ export const getSkuStockReport = createServerFn({ method: "GET" })
               clientState: ent.state,
               clientCity: ent.city,
               clientId: shortCode(ent.id),
+              entityId: ent.id,
               clientName: ent.name,
               clientType: ent.kind === "store" ? "Retailer" : ent.subType,
               subType: ent.subType,
               distributorId: shortCode(ent.distributorId),
+              distributorEntityId: ent.distributorId
+                ? `dist:${ent.distributorId}`
+                : ent.kind === "distributor"
+                  ? ent.id
+                  : "",
               distributorName: ent.distributorName,
               distributorType: "Distributor",
               category: sku.category,
