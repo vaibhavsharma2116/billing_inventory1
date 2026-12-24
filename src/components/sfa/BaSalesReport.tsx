@@ -735,7 +735,7 @@ export function BaSalesReport({
               </div>
 
               <Tabs defaultValue="sold" className="mt-2">
-                <TabsList className="flex-wrap">
+                <TabsList className="h-auto min-h-10 flex-wrap gap-1.5 p-1.5 overflow-visible">
                   <TabsTrigger value="sold">
                     Sold Products ({selectedBa.soldProducts.length})
                   </TabsTrigger>

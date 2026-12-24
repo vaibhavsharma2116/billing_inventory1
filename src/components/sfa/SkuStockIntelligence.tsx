@@ -711,7 +711,7 @@ export function SkuStockIntelligence({
         <p className="py-4 text-sm text-destructive">{(error as Error).message}</p>
       ) : (
         <Tabs value={subTab} onValueChange={setSubTab}>
-          <TabsList className="flex-wrap">
+          <TabsList className="h-auto min-h-10 flex-wrap gap-1.5 p-1.5 overflow-visible">
             <TabsTrigger value="category">
               <BarChart3 className="mr-1 size-3.5" /> Category MRP Sales
             </TabsTrigger>

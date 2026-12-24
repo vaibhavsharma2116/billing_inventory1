@@ -788,7 +788,7 @@ function ManagerDashboard() {
           </div>
 
           <Tabs defaultValue="distributors" className="mt-6">
-            <TabsList className="flex-wrap">
+            <TabsList className="h-auto min-h-10 flex-wrap gap-1.5 p-1.5 overflow-visible">
               <TabsTrigger value="distributors">Distributors</TabsTrigger>
               <TabsTrigger value="csa">CSA</TabsTrigger>
               <TabsTrigger value="depots">Master Depot</TabsTrigger>

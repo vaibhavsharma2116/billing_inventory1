@@ -261,7 +261,7 @@ function AdminPage() {
       </div>
 
       <Tabs defaultValue="orders" className="mt-6">
-        <TabsList className="flex-wrap">
+        <TabsList className="h-auto min-h-10 flex-wrap gap-1.5 p-1.5 overflow-visible">
           <TabsTrigger value="orders">Orders</TabsTrigger>
           <TabsTrigger value="network">Network</TabsTrigger>
           <TabsTrigger value="geo">State-wise</TabsTrigger>
