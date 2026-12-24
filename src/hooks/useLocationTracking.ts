@@ -83,8 +83,20 @@ export function useLocationTracking(active: boolean, userId?: string) {
       setLast(point);
       setError(null);
       const now = Date.now();
-      if (now - lastSaved.current < PING_INTERVAL_MS) return;
+      let sharedLast = lastSaved.current;
+      try {
+        const stored = Number(window.localStorage.getItem(`poppik.lastPingAt.${userId}`) ?? "0");
+        if (Number.isFinite(stored) && stored > sharedLast) sharedLast = stored;
+      } catch {
+        /* ignore storage access issues */
+      }
+      if (now - sharedLast < PING_INTERVAL_MS) return;
       lastSaved.current = now;
+      try {
+        window.localStorage.setItem(`poppik.lastPingAt.${userId}`, String(now));
+      } catch {
+        /* ignore */
+      }
       await supabase.from("location_pings").insert({
         user_id: userId,
         work_date: new Date().toISOString().slice(0, 10),

@@ -1,10 +1,13 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { Building2 } from "lucide-react";
-import { supabase } from "@/integrations/supabase/client";
 import { useMe } from "@/hooks/useAuth";
 import { useMappedCsas } from "@/hooks/useMappedCsas";
+import { tryGetPosition } from "@/hooks/useLocationTracking";
+import { recordAutoVisit } from "@/lib/visit-tracking.functions";
+import { cleanDistributorBaseName } from "@/lib/visit-meta";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -35,7 +38,31 @@ export function DistributorVisitDialog({
 }) {
   const { data: me } = useMe();
   const qc = useQueryClient();
+  const saveAutoVisit = useServerFn(recordAutoVisit);
   const [open, setOpen] = useState(false);
+  const openedAtRef = useRef<string | null>(null);
+  const gpsRef = useRef<{ lat: number; lng: number; accuracy: number | null } | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      openedAtRef.current = null;
+      gpsRef.current = null;
+      return;
+    }
+    openedAtRef.current = new Date().toISOString();
+    let cancelled = false;
+    void tryGetPosition().then((pos) => {
+      if (cancelled || !pos) return;
+      gpsRef.current = {
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
+      };
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
   
   const { data: csas = [] } = useMappedCsas(open);
 
@@ -61,7 +88,7 @@ export function DistributorVisitDialog({
       const pickedCsa = partyId && partyId !== "none" ? csas.find((c) => c.id === partyId) : null;
       let finalName = "";
       
-      const trimmedName = name.trim();
+      const trimmedName = cleanDistributorBaseName(name.trim());
       if (pickedCsa && trimmedName) {
         finalName = `${trimmedName} — under ${pickedCsa.name} (CSA)`;
       } else if (pickedCsa) {
@@ -72,15 +99,31 @@ export function DistributorVisitDialog({
 
       if (!finalName) throw new Error("Please select a CSA or type the distributor name");
 
-      const { error } = await supabase.from("distributor_visits").insert({
-        salesman_id: userId,
-        distributor_id: null,
-        distributor_name: finalName,
-        phone: phone.trim() || null,
-        address: address.trim() || null,
-        notes: notes.trim() || null,
+      const livePos = gpsRef.current ? null : await tryGetPosition();
+      const coords =
+        gpsRef.current ??
+        (livePos
+          ? {
+              lat: livePos.coords.latitude,
+              lng: livePos.coords.longitude,
+              accuracy: Number.isFinite(livePos.coords.accuracy) ? livePos.coords.accuracy : null,
+            }
+          : null);
+
+      await saveAutoVisit({
+        data: {
+          distributorVisitName: finalName,
+          phone: phone.trim() || null,
+          address: address.trim() || null,
+          checkedInAt: openedAtRef.current ?? new Date().toISOString(),
+          checkedOutAt: new Date().toISOString(),
+          lat: coords?.lat ?? null,
+          lng: coords?.lng ?? null,
+          accuracy: coords?.accuracy ?? null,
+          productive: false,
+          notes: notes.trim() || null,
+        },
       });
-      if (error) throw error;
     },
     onSuccess: () => {
       toast.success("Visit saved successfully");

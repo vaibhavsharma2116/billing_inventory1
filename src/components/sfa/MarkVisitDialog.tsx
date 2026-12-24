@@ -1,9 +1,12 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { MapPin } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useMe } from "@/hooks/useAuth";
+import { tryGetPosition } from "@/hooks/useLocationTracking";
+import { recordAutoVisit } from "@/lib/visit-tracking.functions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -44,11 +47,35 @@ export function MarkVisitDialog({
 }) {
   const { data: me } = useMe();
   const qc = useQueryClient();
+  const saveAutoVisit = useServerFn(recordAutoVisit);
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string>(retailerId ?? "");
   const [reason, setReason] = useState<string>(REASONS[0]!);
   const [remark, setRemark] = useState("");
   const [followUp, setFollowUp] = useState("");
+  const openedAtRef = useRef<string | null>(null);
+  const gpsRef = useRef<{ lat: number; lng: number; accuracy: number | null } | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      openedAtRef.current = null;
+      gpsRef.current = null;
+      return;
+    }
+    openedAtRef.current = new Date().toISOString();
+    let cancelled = false;
+    void tryGetPosition().then((pos) => {
+      if (cancelled || !pos) return;
+      gpsRef.current = {
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
+      };
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   const { data: retailers } = useQuery({
     queryKey: ["visit-retailers"],
@@ -75,13 +102,29 @@ export function MarkVisitDialog({
         .filter(Boolean)
         .join(" | ");
 
-      const { error } = await supabase.from("visits").insert({
-        salesman_id: userId,
-        retailer_id: target,
-        productive: false,
-        notes,
+      const livePos = gpsRef.current ? null : await tryGetPosition();
+      const coords =
+        gpsRef.current ??
+        (livePos
+          ? {
+              lat: livePos.coords.latitude,
+              lng: livePos.coords.longitude,
+              accuracy: Number.isFinite(livePos.coords.accuracy) ? livePos.coords.accuracy : null,
+            }
+          : null);
+
+      await saveAutoVisit({
+        data: {
+          retailerId: target,
+          checkedInAt: openedAtRef.current ?? new Date().toISOString(),
+          checkedOutAt: new Date().toISOString(),
+          lat: coords?.lat ?? null,
+          lng: coords?.lng ?? null,
+          accuracy: coords?.accuracy ?? null,
+          productive: false,
+          notes,
+        },
       });
-      if (error) throw error;
     },
     onSuccess: () => {
       toast.success("Visit marked with remark");

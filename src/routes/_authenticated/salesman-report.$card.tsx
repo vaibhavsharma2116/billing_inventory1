@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { useMe } from "@/hooks/useAuth";
 import { inr } from "@/lib/sfa";
+import { stripVisitMeta } from "@/lib/visit-meta";
 import { downloadReportPdf } from "@/lib/report-pdf";
 import { useReportFilters } from "@/components/sfa/ReportFilterBar";
 
@@ -120,20 +121,26 @@ function SalesmanReportPage() {
         { label: "No order", value: String(data.visits.filter((v) => !v.productive).length) },
       ],
       rows: [
-        ...data.visits.map((v) => ({
-          key: v.id,
-          at: v.checked_in_at,
-          label: `${name(v.retailers)} (${city(v.retailers)})`,
-          sub: `${new Date(v.checked_in_at).toLocaleTimeString("en-IN")}${v.notes ? ` • ${v.notes}` : ""}`,
-          value: v.productive ? "Productive" : "No order",
-        })),
-        ...data.distVisits.map((v) => ({
-          key: `dv-${v.id}`,
-          at: v.visited_at,
-          label: `${v.distributor_name} (CSA)`,
-          sub: `${new Date(v.visited_at).toLocaleTimeString("en-IN")}${v.phone ? ` • ${v.phone}` : ""}${v.notes ? ` • ${v.notes}` : ""}`,
-          value: "CSA visit",
-        })),
+        ...data.visits.map((v) => {
+          const cleanNote = stripVisitMeta(v.notes);
+          return {
+            key: v.id,
+            at: v.checked_in_at,
+            label: `${name(v.retailers)} (${city(v.retailers)})`,
+            sub: `${new Date(v.checked_in_at).toLocaleTimeString("en-IN")}${cleanNote ? ` • ${cleanNote}` : ""}`,
+            value: v.productive ? "Productive" : "No order",
+          };
+        }),
+        ...data.distVisits.map((v) => {
+          const cleanNote = stripVisitMeta(v.notes);
+          return {
+            key: `dv-${v.id}`,
+            at: v.visited_at,
+            label: `${v.distributor_name} (CSA)`,
+            sub: `${new Date(v.visited_at).toLocaleTimeString("en-IN")}${v.phone ? ` • ${v.phone}` : ""}${cleanNote ? ` • ${cleanNote}` : ""}`,
+            value: "CSA visit",
+          };
+        }),
       ]
         .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
         .map(({ key, label, sub, value }) => ({ key, label, sub, value })),

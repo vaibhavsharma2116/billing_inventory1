@@ -36,6 +36,14 @@ async function fetchAllRows<T>(
 import { downloadReportPdf, rs } from "@/lib/report-pdf";
 import { MarginBudget } from "@/components/sfa/MarginBudget";
 import { TargetAssign } from "@/components/sfa/TargetAssign";
+import { BaSalesReport } from "@/components/sfa/BaSalesReport";
+import { SkuStockIntelligence } from "@/components/sfa/SkuStockIntelligence";
+import { MarketVisitsReport } from "@/components/sfa/MarketVisitsReport";
+import {
+  AllIndiaOverviewPanel,
+  OfficeStaffPanel,
+  useBusinessManagerOverviewData,
+} from "@/components/sfa/BusinessManagerHub";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
@@ -72,11 +80,22 @@ function ManagerDashboard() {
   const [teamSupervisorFilter, setTeamSupervisorFilter] = useState("all");
   const [teamMapMode, setTeamMapMode] = useState<"list" | "map">("list");
 
+  const isBmOrAdmin = me?.role === "business_manager" || me?.role === "super_admin";
+  const isVisitsAllowed = [
+    "bde",
+    "ase",
+    "asm",
+    "manager",
+    "business_manager",
+    "super_admin",
+  ].includes(me?.role ?? "");
+  const bmOverview = useBusinessManagerOverviewData(from, to, isBmOrAdmin);
+
   const attFrom = teamDate < from ? teamDate : from;
   const attTo = teamDate > to ? teamDate : to;
 
   const { data, isLoading } = useQuery({
-    queryKey: ["manager-scope", me?.profile?.id ?? null, from, to, teamDate],
+    queryKey: ["manager-scope", me?.profile?.id ?? null, me?.role ?? null, from, to, teamDate],
     enabled: !!me?.profile?.id,
     queryFn: async () => {
       const managerId = me!.profile!.id;
@@ -212,9 +231,13 @@ function ManagerDashboard() {
 
       const myRoles = userRolesMap.get(managerId) || [];
       const isAdmin = myRoles.some((r) => r === "admin" || r === "super_admin");
-      if (isAdmin && teamEmployeeIds.size === 0) {
+      const isAllIndia = isAdmin || me?.role === "business_manager" || myRoles.includes("business_manager");
+      const officeOnlyRoles = new Set(["office", "office_manager", "hr"]);
+      if (isAllIndia) {
         employeeProfiles.forEach((p) => {
-          if (p.id !== managerId) teamEmployeeIds.add(p.id);
+          const rs = userRolesMap.get(p.id) || [];
+          const isOfficeOnly = rs.length > 0 && rs.every((r) => officeOnlyRoles.has(r));
+          if (p.id !== managerId && !isOfficeOnly) teamEmployeeIds.add(p.id);
         });
       }
 
@@ -224,7 +247,7 @@ function ManagerDashboard() {
       const distIds = new Set(assignments.map((a) => a.distributor_id).filter(Boolean) as string[]);
       const csaIds = new Set(assignments.map((a) => a.csa_id).filter(Boolean) as string[]);
 
-      if (isAdmin && distIds.size === 0) {
+      if (isAllIndia) {
         (dist.data ?? []).forEach((d) => distIds.add(d.id));
         (csa.data ?? []).forEach((c) => csaIds.add(c.id));
       } else {
@@ -239,7 +262,9 @@ function ManagerDashboard() {
 
       const distributors = (dist.data ?? []).filter((d) => distIds.has(d.id));
       const csas = (csa.data ?? []).filter((c) => csaIds.has(c.id));
-      const retailers = (ret.data ?? []).filter((r) => !!r.distributor_id && distIds.has(r.distributor_id));
+      const retailers = isAllIndia
+        ? (ret.data ?? [])
+        : (ret.data ?? []).filter((r) => !!r.distributor_id && distIds.has(r.distributor_id));
       const retailerIds = new Set(retailers.map((r) => r.id));
 
       // profiles = ONLY the employee team reporting under this manager!
@@ -763,15 +788,86 @@ function ManagerDashboard() {
           </div>
 
           <Tabs defaultValue="distributors" className="mt-6">
-            <TabsList>
+            <TabsList className="flex-wrap">
               <TabsTrigger value="distributors">Distributors</TabsTrigger>
               <TabsTrigger value="csa">CSA</TabsTrigger>
               <TabsTrigger value="depots">Master Depot</TabsTrigger>
               <TabsTrigger value="retailers">Retailers</TabsTrigger>
+              {isVisitsAllowed ? (
+                <TabsTrigger value="market_visits">Market Visits</TabsTrigger>
+              ) : null}
+              {isVisitsAllowed ? (
+                <TabsTrigger value="ba_sales">BA Sales</TabsTrigger>
+              ) : null}
+              {isVisitsAllowed ? (
+                <TabsTrigger value="sku_stock">SKU &amp; Stock</TabsTrigger>
+              ) : null}
+              {isBmOrAdmin ? (
+                <TabsTrigger value="all_india">All India</TabsTrigger>
+              ) : null}
+              {isBmOrAdmin ? (
+                <TabsTrigger value="office_staff">Office Staff</TabsTrigger>
+              ) : null}
               <TabsTrigger value="team">Team</TabsTrigger>
               <TabsTrigger value="orders">Orders</TabsTrigger>
               <TabsTrigger value="margin">Margin Budget</TabsTrigger>
             </TabsList>
+
+            {isVisitsAllowed ? (
+              <TabsContent value="market_visits">
+                <MarketVisitsReport from={from} to={to} />
+              </TabsContent>
+            ) : null}
+
+            {isVisitsAllowed ? (
+              <TabsContent value="ba_sales">
+                <BaSalesReport
+                  from={from}
+                  to={to}
+                  onDateRangeChange={(nextFrom, nextTo) => {
+                    setFrom(nextFrom);
+                    setTo(nextTo);
+                  }}
+                />
+              </TabsContent>
+            ) : null}
+
+            {isVisitsAllowed ? (
+              <TabsContent value="sku_stock">
+                <SkuStockIntelligence
+                  from={from}
+                  to={to}
+                  onDateRangeChange={(nextFrom, nextTo) => {
+                    setFrom(nextFrom);
+                    setTo(nextTo);
+                  }}
+                />
+              </TabsContent>
+            ) : null}
+
+            {isBmOrAdmin ? (
+              <TabsContent value="all_india">
+                <AllIndiaOverviewPanel
+                  data={bmOverview.data}
+                  isLoading={bmOverview.isLoading}
+                  error={bmOverview.error as Error | null}
+                  from={from}
+                  to={to}
+                />
+              </TabsContent>
+            ) : null}
+
+            {isBmOrAdmin ? (
+              <TabsContent value="office_staff">
+                <OfficeStaffPanel
+                  data={bmOverview.data}
+                  isLoading={bmOverview.isLoading}
+                  error={bmOverview.error as Error | null}
+                  from={from}
+                  to={to}
+                />
+              </TabsContent>
+            ) : null}
 
             <TabsContent value="margin">
               <MarginBudget

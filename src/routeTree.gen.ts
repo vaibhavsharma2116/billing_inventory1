@@ -41,6 +41,7 @@ import { Route as AuthenticatedPaymentOutRouteImport } from './routes/_authentic
 import { Route as AuthenticatedPurchaseOrderRouteImport } from './routes/_authenticated/purchase-order'
 import { Route as AuthenticatedReportsRouteImport } from './routes/_authenticated/reports'
 import { Route as AuthenticatedSalesmanRouteImport } from './routes/_authenticated/salesman'
+import { Route as AuthenticatedSkuReportsRouteImport } from './routes/_authenticated/sku-reports'
 import { Route as AuthenticatedStockAdjustRouteImport } from './routes/_authenticated/stock-adjust'
 import { Route as AuthenticatedAdminCsaIdRouteImport } from './routes/_authenticated/admin-csa.$id'
 import { Route as AuthenticatedAdminDistributorIdRouteImport } from './routes/_authenticated/admin-distributor.$id'
@@ -229,6 +230,11 @@ const AuthenticatedSalesmanRoute = AuthenticatedSalesmanRouteImport.update({
   path: '/salesman',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedSkuReportsRoute = AuthenticatedSkuReportsRouteImport.update({
+  id: '/sku-reports',
+  path: '/sku-reports',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedStockAdjustRoute =
   AuthenticatedStockAdjustRouteImport.update({
     id: '/stock-adjust',
@@ -375,6 +381,7 @@ export interface FileRoutesByFullPath {
   '/purchase-order': typeof AuthenticatedPurchaseOrderRoute
   '/reports': typeof AuthenticatedReportsRoute
   '/salesman': typeof AuthenticatedSalesmanRoute
+  '/sku-reports': typeof AuthenticatedSkuReportsRoute
   '/stock-adjust': typeof AuthenticatedStockAdjustRoute
   '/admin-csa/$id': typeof AuthenticatedAdminCsaIdRoute
   '/admin-distributor/$id': typeof AuthenticatedAdminDistributorIdRoute
@@ -427,6 +434,7 @@ export interface FileRoutesByTo {
   '/purchase-order': typeof AuthenticatedPurchaseOrderRoute
   '/reports': typeof AuthenticatedReportsRoute
   '/salesman': typeof AuthenticatedSalesmanRoute
+  '/sku-reports': typeof AuthenticatedSkuReportsRoute
   '/stock-adjust': typeof AuthenticatedStockAdjustRoute
   '/admin-csa/$id': typeof AuthenticatedAdminCsaIdRoute
   '/admin-distributor/$id': typeof AuthenticatedAdminDistributorIdRoute
@@ -481,6 +489,7 @@ export interface FileRoutesById {
   '/_authenticated/purchase-order': typeof AuthenticatedPurchaseOrderRoute
   '/_authenticated/reports': typeof AuthenticatedReportsRoute
   '/_authenticated/salesman': typeof AuthenticatedSalesmanRoute
+  '/_authenticated/sku-reports': typeof AuthenticatedSkuReportsRoute
   '/_authenticated/stock-adjust': typeof AuthenticatedStockAdjustRoute
   '/_authenticated/admin-csa/$id': typeof AuthenticatedAdminCsaIdRoute
   '/_authenticated/admin-distributor/$id': typeof AuthenticatedAdminDistributorIdRoute
@@ -535,6 +544,7 @@ export interface FileRouteTypes {
     | '/purchase-order'
     | '/reports'
     | '/salesman'
+    | '/sku-reports'
     | '/stock-adjust'
     | '/admin-csa/$id'
     | '/admin-distributor/$id'
@@ -587,6 +597,7 @@ export interface FileRouteTypes {
     | '/purchase-order'
     | '/reports'
     | '/salesman'
+    | '/sku-reports'
     | '/stock-adjust'
     | '/admin-csa/$id'
     | '/admin-distributor/$id'
@@ -640,6 +651,7 @@ export interface FileRouteTypes {
     | '/_authenticated/purchase-order'
     | '/_authenticated/reports'
     | '/_authenticated/salesman'
+    | '/_authenticated/sku-reports'
     | '/_authenticated/stock-adjust'
     | '/_authenticated/admin-csa/$id'
     | '/_authenticated/admin-distributor/$id'
@@ -894,6 +906,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedSalesmanRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/sku-reports': {
+      id: '/_authenticated/sku-reports'
+      path: '/sku-reports'
+      fullPath: '/sku-reports'
+      preLoaderRoute: typeof AuthenticatedSkuReportsRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/stock-adjust': {
       id: '/_authenticated/stock-adjust'
       path: '/stock-adjust'
@@ -1059,6 +1078,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedPurchaseOrderRoute: typeof AuthenticatedPurchaseOrderRoute
   AuthenticatedReportsRoute: typeof AuthenticatedReportsRoute
   AuthenticatedSalesmanRoute: typeof AuthenticatedSalesmanRoute
+  AuthenticatedSkuReportsRoute: typeof AuthenticatedSkuReportsRoute
   AuthenticatedStockAdjustRoute: typeof AuthenticatedStockAdjustRoute
   AuthenticatedAdminCsaIdRoute: typeof AuthenticatedAdminCsaIdRoute
   AuthenticatedAdminDistributorIdRoute: typeof AuthenticatedAdminDistributorIdRoute
@@ -1109,6 +1129,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedPurchaseOrderRoute: AuthenticatedPurchaseOrderRoute,
   AuthenticatedReportsRoute: AuthenticatedReportsRoute,
   AuthenticatedSalesmanRoute: AuthenticatedSalesmanRoute,
+  AuthenticatedSkuReportsRoute: AuthenticatedSkuReportsRoute,
   AuthenticatedStockAdjustRoute: AuthenticatedStockAdjustRoute,
   AuthenticatedAdminCsaIdRoute: AuthenticatedAdminCsaIdRoute,
   AuthenticatedAdminDistributorIdRoute: AuthenticatedAdminDistributorIdRoute,

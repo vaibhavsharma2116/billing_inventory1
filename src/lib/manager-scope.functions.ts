@@ -36,8 +36,9 @@ export const getManagerScopeMeta = createServerFn({ method: "GET" })
       throw new Error("Unauthorized: Manager role required");
     }
 
-    const isSuperAdmin = callerRoles.includes("super_admin");
-    if (isSuperAdmin) {
+    const isAllIndiaScope =
+      callerRoles.includes("super_admin") || callerRoles.includes("business_manager");
+    if (isAllIndiaScope) {
       return {
         userRoles: rolesList,
         assignments: allAssignments ?? [],

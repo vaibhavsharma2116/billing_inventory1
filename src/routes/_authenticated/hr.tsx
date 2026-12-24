@@ -277,22 +277,25 @@ function HrPage() {
 
   const rolesOf = (id: string): AppRole[] =>
     (data?.roles ?? []).filter((r) => r.user_id === id).map((r) => r.role as AppRole);
+  const isEmpInactive = (id: string, d?: EmployeeDetail) =>
+    d?.status?.toLowerCase() === "inactive" ||
+    (Array.isArray(data?.roles) && rolesOf(id).length === 0);
 
   const empStatusCounts = useMemo(() => {
     let active = 0;
     let inactive = 0;
     for (const p of profiles) {
-      if (detailOf(p.id)?.status?.toLowerCase() === "inactive") inactive++;
+      if (isEmpInactive(p.id, detailOf(p.id))) inactive++;
       else active++;
     }
     return { all: profiles.length, active, inactive };
-  }, [profiles, data?.details]);
+  }, [profiles, data?.details, data?.roles]);
 
   const filteredEmployees = useMemo(() => {
     const q = search.trim().toLowerCase();
     return profiles.filter((p) => {
       const d = detailOf(p.id);
-      const isInactive = d?.status?.toLowerCase() === "inactive";
+      const isInactive = isEmpInactive(p.id, d);
       if (empStatusFilter === "inactive" && !isInactive) return false;
       if (empStatusFilter === "active" && isInactive) return false;
       if (!q) return true;
@@ -300,7 +303,7 @@ function HrPage() {
         .filter(Boolean)
         .some((v) => String(v).toLowerCase().includes(q));
     });
-  }, [profiles, search, empStatusFilter, data?.details]);
+  }, [profiles, search, empStatusFilter, data?.details, data?.roles]);
 
   const { paged: pagedEmployees, bar: employeeBar } = usePager(filteredEmployees, 15);
 
@@ -747,7 +750,7 @@ function HrPage() {
               ) : (
                 pagedEmployees.map((p) => {
                   const d = detailOf(p.id);
-                  const isInactive = d?.status?.toLowerCase() === "inactive";
+                  const isInactive = isEmpInactive(p.id, d);
                   const audit = isInactive ? parseLatestDeactivationAudit(d?.notes) : null;
                   return (
                     <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
@@ -773,14 +776,14 @@ function HrPage() {
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge
                           variant={
-                            !d
-                              ? "secondary"
-                              : isInactive
-                                ? "destructive"
+                            isInactive
+                              ? "destructive"
+                              : !d
+                                ? "secondary"
                                 : "default"
                           }
                         >
-                          {d ? d.status : "Details pending"}
+                          {d ? d.status : isInactive ? "Removed (No role)" : "Details pending"}
                         </Badge>
                         <Button
                           size="sm"

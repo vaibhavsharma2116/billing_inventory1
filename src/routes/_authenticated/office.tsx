@@ -153,11 +153,15 @@ function OfficePage() {
           {doneToday} of {tasks.length} tasks done{pendingToday ? ` · ${pendingToday} pending` : ""}
         </p>
         <Progress value={todayPct} className="mt-3 bg-primary-foreground/20" />
-        {punchedIn && pendingToday > 0 ? (
+        {punchedIn ? (
           <div className="mt-4">
             <Textarea
               rows={2}
-              placeholder={`${pendingToday} task(s) pending — write today's remark to check out`}
+              placeholder={
+                pendingToday > 0
+                  ? `${pendingToday} task(s) pending — write today's remark to check out`
+                  : "Aaj kya kaam kiya? Daily work summary (optional)"
+              }
               value={checkoutNote}
               onChange={(e) => setCheckoutNote(e.target.value)}
               className="bg-primary-foreground/10 text-primary-foreground placeholder:text-primary-foreground/70"

@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
 import { BarChart3, CalendarDays, Receipt, ShoppingCart } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useMe } from "@/hooks/useAuth";
 import { useMappedDistributors } from "@/hooks/useMappedDistributors";
+import { tryGetPosition } from "@/hooks/useLocationTracking";
+import { recordAutoVisit } from "@/lib/visit-tracking.functions";
 import { Shell, Section, StatCard } from "@/components/sfa/Shell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -45,6 +48,8 @@ export const Route = createFileRoute("/_authenticated/order-booking")({
 function OrderBooking() {
   const { data: me } = useMe();
   const navigate = useNavigate();
+  const qc = useQueryClient();
+  const saveAutoVisit = useServerFn(recordAutoVisit);
   const [retailerId, setRetailerId] = useState<string>("");
   const [qty, setQty] = useState<Record<string, number>>({});
   const [detail, setDetail] = useState<DetailKind | null>(null);
@@ -53,6 +58,13 @@ function OrderBooking() {
   const [retailerSearch, setRetailerSearch] = useState("");
   const [productSearch, setProductSearch] = useState("");
   const [productPage, setProductPage] = useState(1);
+  const shopSessionRef = useRef<{
+    retailerId: string;
+    enteredAt: string;
+    lat: number | null;
+    lng: number | null;
+    accuracy: number | null;
+  } | null>(null);
 
   const { data } = useQuery({
     queryKey: ["booking-master"],
@@ -99,6 +111,28 @@ function OrderBooking() {
   useEffect(() => {
     if (isBa && myOutletId && retailerId !== myOutletId) setRetailerId(myOutletId);
   }, [isBa, myOutletId, retailerId]);
+
+  useEffect(() => {
+    if (!retailerId || isBa) {
+      shopSessionRef.current = null;
+      return;
+    }
+    const entryAt = new Date().toISOString();
+    shopSessionRef.current = { retailerId, enteredAt: entryAt, lat: null, lng: null, accuracy: null };
+    let cancelled = false;
+    void tryGetPosition().then((pos) => {
+      if (cancelled || !pos || shopSessionRef.current?.retailerId !== retailerId) return;
+      shopSessionRef.current = {
+        ...shopSessionRef.current,
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : null,
+      };
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [retailerId, isBa]);
 
   const retailer = data?.retailers.find((r) => r.id === retailerId);
   const distributorId = isBa ? myDistributorId : (retailer?.distributor_id ?? null);
@@ -234,10 +268,44 @@ function OrderBooking() {
           .eq("distributor_id", distributorId)
           .eq("product_id", l.product.id);
       }
+
+      // Option B: auto-record productive market visit with start time, checkout time & shop GPS (non-blocking)
+      if (!isBa && retailer?.id) {
+        try {
+          const sess = shopSessionRef.current?.retailerId === retailer.id ? shopSessionRef.current : null;
+          let lat = sess?.lat ?? null;
+          let lng = sess?.lng ?? null;
+          let accuracy = sess?.accuracy ?? null;
+          if (lat == null || lng == null) {
+            const livePos = await tryGetPosition();
+            if (livePos) {
+              lat = livePos.coords.latitude;
+              lng = livePos.coords.longitude;
+              accuracy = Number.isFinite(livePos.coords.accuracy) ? livePos.coords.accuracy : null;
+            }
+          }
+          await saveAutoVisit({
+            data: {
+              retailerId: retailer.id,
+              orderId: order.id,
+              checkedInAt: sess?.enteredAt ?? new Date().toISOString(),
+              checkedOutAt: new Date().toISOString(),
+              lat,
+              lng,
+              accuracy,
+              productive: true,
+              notes: `Order ${order.order_no} (${inr(net)})`,
+            },
+          });
+        } catch {
+          /* never fail order placement if background visit capture fails */
+        }
+      }
       return order;
     },
     onSuccess: (order) => {
       toast.success(`Order ${order.order_no} sent to distributor`);
+      qc.invalidateQueries({ queryKey: ["salesman-day"] });
       navigate({ to: isBa ? "/ba" : "/salesman" });
     },
     onError: (e: Error) => toast.error(e.message),

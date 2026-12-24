@@ -16,6 +16,7 @@ import { PartyManager } from "@/components/sfa/PartyManager";
 import { ManagerAssignments } from "@/components/sfa/ManagerAssignments";
 import { RetailerMapping } from "@/components/sfa/RetailerMapping";
 import { ProductManager } from "@/components/sfa/ProductManager";
+import { SkuStockIntelligence } from "@/components/sfa/SkuStockIntelligence";
 import { CompanyOrders } from "@/components/sfa/CompanyOrders";
 
 import { MarginBudget } from "@/components/sfa/MarginBudget";
@@ -234,6 +235,7 @@ function AdminPage() {
       nav={[
         { to: "/admin", label: "Control Tower" },
         { to: "/reports", label: "Reports" },
+        { to: "/sku-reports", label: "SKU & Stock" },
         { to: "/live-map", label: "Live Map" },
         { to: "/hr", label: "HR & Payroll" },
       ]}
@@ -259,10 +261,11 @@ function AdminPage() {
       </div>
 
       <Tabs defaultValue="orders" className="mt-6">
-        <TabsList>
+        <TabsList className="flex-wrap">
           <TabsTrigger value="orders">Orders</TabsTrigger>
           <TabsTrigger value="network">Network</TabsTrigger>
           <TabsTrigger value="geo">State-wise</TabsTrigger>
+          <TabsTrigger value="sku_stock">SKU &amp; Stock</TabsTrigger>
           <TabsTrigger value="adjust">
             Stock Adjustments{pendingAdjust.length ? ` (${pendingAdjust.length})` : ""}
           </TabsTrigger>
@@ -274,6 +277,10 @@ function AdminPage() {
           <TabsTrigger value="outlets">Retail Outlets</TabsTrigger>
           <TabsTrigger value="directory">Directory</TabsTrigger>
         </TabsList>
+
+        <TabsContent value="sku_stock">
+          <SkuStockIntelligence />
+        </TabsContent>
 
         <TabsContent value="margin">
           <MarginBudget title="Channel margin budget (all parties)" />

@@ -356,6 +356,7 @@ function ReportsPage() {
       nav={[
         { to: "/admin", label: "Control Tower" },
         { to: "/reports", label: "Reports" },
+        { to: "/sku-reports", label: "SKU & Stock" },
         { to: "/live-map", label: "Live Map" },
       ]}
     >

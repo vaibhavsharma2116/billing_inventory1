@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { fetchRetailerDetail } from "@/lib/retailer-detail";
+import { stripVisitMeta } from "@/lib/visit-meta";
 import { downloadReportPdf, rs } from "@/lib/report-pdf";
 import { inr } from "@/lib/sfa";
 
@@ -103,11 +104,14 @@ function AdminRetailerDetailPage() {
         {
           title: "Market Visits",
           head: ["Date", "Visited By / Notes", "Outcome"],
-          rows: visits.map((v) => [
-            d(v.checked_in_at),
-            `${profileNames.get(v.salesman_id) ?? "Team"}${v.notes ? ` • ${v.notes}` : ""}`,
-            v.productive ? "Productive" : "No order",
-          ]),
+          rows: visits.map((v) => {
+            const cleanNote = stripVisitMeta(v.notes);
+            return [
+              d(v.checked_in_at),
+              `${profileNames.get(v.salesman_id) ?? "Team"}${cleanNote ? ` • ${cleanNote}` : ""}`,
+              v.productive ? "Productive" : "No order",
+            ];
+          }),
           align: ["left", "left", "right"],
         },
       ],
@@ -237,19 +241,22 @@ function AdminRetailerDetailPage() {
           <p className="p-4 text-sm text-muted-foreground">No visits recorded.</p>
         ) : (
           <div className="max-h-80 divide-y divide-border/60 overflow-auto">
-            {visits.map((v) => (
-              <div key={v.id} className="flex items-center justify-between gap-3 p-3 text-sm">
-                <div className="min-w-0 flex-1">
-                  <p className="font-medium">{profileNames.get(v.salesman_id) ?? "Team member"}</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {d(v.checked_in_at)}{v.notes ? ` • ${v.notes}` : ""}
-                  </p>
+            {visits.map((v) => {
+              const cleanNote = stripVisitMeta(v.notes);
+              return (
+                <div key={v.id} className="flex items-center justify-between gap-3 p-3 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium">{profileNames.get(v.salesman_id) ?? "Team member"}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      {d(v.checked_in_at)}{cleanNote ? ` • ${cleanNote}` : ""}
+                    </p>
+                  </div>
+                  <Badge variant={v.productive ? "default" : "secondary"}>
+                    {v.productive ? "Productive" : "No order"}
+                  </Badge>
                 </div>
-                <Badge variant={v.productive ? "default" : "secondary"}>
-                  {v.productive ? "Productive" : "No order"}
-                </Badge>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </Section>

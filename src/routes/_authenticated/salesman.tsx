@@ -21,6 +21,7 @@ import {
   NineHourCompletionDialog,
 } from "@/components/sfa/WorkingHoursTracker";
 import { inr, stockTone } from "@/lib/sfa";
+import { stripVisitMeta } from "@/lib/visit-meta";
 import { useLocationTracking, tryGetPosition, reverseGeocode } from "@/hooks/useLocationTracking";
 import { useMappedDistributors } from "@/hooks/useMappedDistributors";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -336,17 +337,20 @@ function SalesmanPage() {
           {(data?.visits ?? []).length === 0 ? (
             <p className="p-4 text-sm text-muted-foreground">No visits marked yet.</p>
           ) : (
-            data!.visits.map((v) => (
-              <div key={v.id} className="flex items-start justify-between gap-3 p-3 text-sm">
-                <div className="min-w-0">
-                  <p className="font-medium">{(v.retailers as { name: string } | null)?.name ?? "Shop"}</p>
-                  {v.notes ? <p className="text-[11px] text-muted-foreground">{v.notes}</p> : null}
+            data!.visits.map((v) => {
+              const cleanNote = stripVisitMeta(v.notes);
+              return (
+                <div key={v.id} className="flex items-start justify-between gap-3 p-3 text-sm">
+                  <div className="min-w-0">
+                    <p className="font-medium">{(v.retailers as { name: string } | null)?.name ?? "Shop"}</p>
+                    {cleanNote ? <p className="text-[11px] text-muted-foreground">{cleanNote}</p> : null}
+                  </div>
+                  <Badge variant={v.productive ? "default" : "secondary"} className="shrink-0">
+                    {v.productive ? "Productive" : "No order"}
+                  </Badge>
                 </div>
-                <Badge variant={v.productive ? "default" : "secondary"} className="shrink-0">
-                  {v.productive ? "Productive" : "No order"}
-                </Badge>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </Section>
@@ -356,19 +360,22 @@ function SalesmanPage() {
           {(data?.distributorVisits ?? []).length === 0 ? (
             <p className="p-4 text-sm text-muted-foreground">No distributor visit added today.</p>
           ) : (
-            (data?.distributorVisits ?? []).map((v) => (
-              <div key={v.id} className="flex items-start justify-between gap-3 p-3 text-sm">
-                <div className="min-w-0">
-                  <p className="font-medium">{v.distributor_name}</p>
-                  {v.phone ? <p className="text-[11px] text-muted-foreground">{v.phone}</p> : null}
-                  {v.address ? <p className="text-[11px] text-muted-foreground">{v.address}</p> : null}
-                  {v.notes ? <p className="text-[11px] text-muted-foreground">{v.notes}</p> : null}
+            (data?.distributorVisits ?? []).map((v) => {
+              const cleanNote = stripVisitMeta(v.notes);
+              return (
+                <div key={v.id} className="flex items-start justify-between gap-3 p-3 text-sm">
+                  <div className="min-w-0">
+                    <p className="font-medium">{v.distributor_name}</p>
+                    {v.phone ? <p className="text-[11px] text-muted-foreground">{v.phone}</p> : null}
+                    {v.address ? <p className="text-[11px] text-muted-foreground">{v.address}</p> : null}
+                    {cleanNote ? <p className="text-[11px] text-muted-foreground">{cleanNote}</p> : null}
+                  </div>
+                  <span className="shrink-0 text-[11px] text-muted-foreground">
+                    {new Date(v.visited_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                  </span>
                 </div>
-                <span className="shrink-0 text-[11px] text-muted-foreground">
-                  {new Date(v.visited_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                </span>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </Section>
