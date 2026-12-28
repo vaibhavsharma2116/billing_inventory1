@@ -47,7 +47,7 @@ function SalesmanPage() {
   const navigate = useNavigate();
   const userId = me?.profile?.id;
 
-  const { data } = useQuery({
+  const { data, isLoading: dayLoading } = useQuery({
     queryKey: ["salesman-day", userId],
     enabled: !!userId,
     queryFn: async () => {
@@ -110,6 +110,27 @@ function SalesmanPage() {
           }
         : {};
       if (kind === "in") {
+        const { data: existing, error: exErr } = await supabase
+          .from("attendance")
+          .select("id, punch_in, punch_out")
+          .eq("user_id", userId)
+          .eq("work_date", today())
+          .maybeSingle();
+        if (exErr) throw exErr;
+        if (existing?.punch_out) {
+          throw new Error("Today's attendance is already closed.");
+        }
+        if (existing?.punch_in) {
+          if (pos) {
+            await supabase.from("location_pings").insert({
+              user_id: userId,
+              work_date: today(),
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+            });
+          }
+          return { gps: !!pos, alreadyIn: true as const };
+        }
         const { error } = await supabase.from("attendance").upsert(
           { user_id: userId, work_date: today(), punch_in: new Date().toISOString(), punch_out: null, ...coords },
           { onConflict: "user_id,work_date" },
@@ -131,10 +152,16 @@ function SalesmanPage() {
           lng: pos.coords.longitude,
         });
       }
-      return { gps: !!pos };
+      return { gps: !!pos, alreadyIn: false as const };
     },
     onSuccess: (res) => {
-      toast.success(res.gps ? "Attendance updated" : "Attendance updated — GPS unavailable, location not saved");
+      toast.success(
+        res.alreadyIn
+          ? "Already punched in today — original in-time preserved"
+          : res.gps
+            ? "Attendance updated"
+            : "Attendance updated — GPS unavailable, location not saved",
+      );
       qc.invalidateQueries({ queryKey: ["salesman-day"] });
     },
     onError: (e: Error) => toast.error(e.message || "Could not update attendance"),
@@ -241,13 +268,21 @@ function SalesmanPage() {
           <Button
             variant="secondary"
             className="flex-1"
-            disabled={punch.isPending}
+            disabled={dayLoading || punch.isPending || !!data?.attendance?.punch_out}
             onClick={(event) => {
               event.stopPropagation();
               punch.mutate(punchedIn ? "out" : "in");
             }}
           >
-            {punch.isPending ? "Please wait…" : punchedIn ? "Punch Out" : "Punch In (GPS)"}
+            {dayLoading
+              ? "Loading…"
+              : data?.attendance?.punch_out
+                ? "Day closed"
+                : punch.isPending
+                  ? "Please wait…"
+                  : punchedIn
+                    ? "Punch Out"
+                    : "Punch In (GPS)"}
           </Button>
           <Button asChild variant="secondary" className="flex-1">
             <Link to="/order-booking" onClick={(event) => event.stopPropagation()}>

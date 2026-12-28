@@ -686,6 +686,18 @@ function ManagerDashboard() {
     <Shell
       title="Manager Reports"
       subtitle={`${me?.profile?.full_name ?? "Manager"} · ${me?.role ? roleLabel[me.role] : ""}`}
+      {...(me?.role === "super_admin"
+        ? {
+            nav: [
+              { to: "/admin", label: "Control Tower" },
+              { to: "/manager", label: "Team / BM View" },
+              { to: "/reports", label: "Reports" },
+              { to: "/sku-reports", label: "SKU & Stock" },
+              { to: "/live-map", label: "Live Map" },
+              { to: "/hr", label: "HR & Payroll" },
+            ],
+          }
+        : {})}
     >
       <div className="mb-4 flex flex-wrap items-end gap-3 rounded-2xl border border-border/60 bg-card p-4">
         <div className="space-y-1.5">

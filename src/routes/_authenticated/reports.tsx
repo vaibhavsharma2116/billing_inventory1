@@ -355,6 +355,7 @@ function ReportsPage() {
       subtitle="Distributor • Area • Product • Target vs Achievement"
       nav={[
         { to: "/admin", label: "Control Tower" },
+        { to: "/manager", label: "Team / BM View" },
         { to: "/reports", label: "Reports" },
         { to: "/sku-reports", label: "SKU & Stock" },
         { to: "/live-map", label: "Live Map" },

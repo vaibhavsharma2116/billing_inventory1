@@ -49,7 +49,7 @@ function OfficePage() {
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [checkoutNote, setCheckoutNote] = useState("");
 
-  const { data } = useQuery({
+  const { data, isLoading: dayLoading } = useQuery({
     queryKey: ["office-day", userId],
     enabled: !!userId,
     queryFn: async () => {
@@ -108,14 +108,30 @@ function OfficePage() {
         if (error) throw error;
         return;
       }
+      const { data: existing, error: exErr } = await supabase
+        .from("attendance")
+        .select("id, punch_in, punch_out")
+        .eq("user_id", userId!)
+        .eq("work_date", today())
+        .maybeSingle();
+      if (exErr) throw exErr;
+      if (existing?.punch_out) {
+        throw new Error("Today's attendance is already closed.");
+      }
+      if (existing?.punch_in) {
+        return { alreadyIn: true as const };
+      }
       const { error } = await supabase.from("attendance").upsert(
         { user_id: userId!, work_date: today(), punch_in: new Date().toISOString() },
         { onConflict: "user_id,work_date" },
       );
       if (error) throw error;
+      return { alreadyIn: false as const };
     },
-    onSuccess: () => {
-      toast.success("Attendance updated");
+    onSuccess: (res) => {
+      toast.success(
+        res?.alreadyIn ? "Already checked in today — original in-time preserved" : "Attendance updated",
+      );
       qc.invalidateQueries({ queryKey: ["office-day"] });
     },
     onError: (e: Error) => toast.error(e.message),
@@ -173,10 +189,16 @@ function OfficePage() {
           <Button
             variant="secondary"
             className="flex-1"
-            disabled={punch.isPending || (!!data?.attendance?.punch_out)}
+            disabled={dayLoading || punch.isPending || !!data?.attendance?.punch_out}
             onClick={() => punch.mutate(punchedIn ? "out" : "in")}
           >
-            {data?.attendance?.punch_out ? "Checked out" : punchedIn ? "Check Out" : "Check In"}
+            {dayLoading
+              ? "Loading…"
+              : data?.attendance?.punch_out
+                ? "Checked out"
+                : punchedIn
+                  ? "Check Out"
+                  : "Check In"}
           </Button>
         </div>
         {punchedIn && pendingToday > 0 ? (

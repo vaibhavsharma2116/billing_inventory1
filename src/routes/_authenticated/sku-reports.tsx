@@ -44,6 +44,7 @@ function SkuReportsPage() {
     me.role === "super_admin"
       ? [
           { to: "/admin", label: "Control Tower" },
+          { to: "/manager", label: "Team / BM View" },
           { to: "/reports", label: "Reports" },
           { to: "/sku-reports", label: "SKU & Stock" },
           { to: "/live-map", label: "Live Map" },

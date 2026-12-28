@@ -243,14 +243,11 @@ export const getScopedBaSalesReport = createServerFn({ method: "GET" })
         .map((r) => r.id),
     );
 
-    const hasExplicitScope =
-      downline.size > 1 || assignedMemberIds.size > 0 || distIds.size > 0;
-
     // Strictly scoped BA candidates (never leak unmapped BAs to BDE/ASE/ASM/Manager)
     const candidateBas = employeeProfiles.filter((p) => {
       const isBa = (userRolesMap.get(p.id) ?? []).includes("ba");
       if (!isBa) return false;
-      if (isSuperAdmin && !hasExplicitScope) return true;
+      if (isSuperAdmin) return true;
       const inTeam = (p.id !== context.userId && downline.has(p.id)) || assignedMemberIds.has(p.id);
       const inOutlet = !!p.retailer_id && mappedRetailerIds.has(p.retailer_id);
       return inTeam || inOutlet;

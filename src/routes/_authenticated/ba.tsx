@@ -65,7 +65,7 @@ function BaPage() {
   const [showNilDialog, setShowNilDialog] = useState(false);
   const [nilReason, setNilReason] = useState("");
 
-  const { data } = useQuery({
+  const { data, isLoading: dayLoading } = useQuery({
     queryKey: ["ba-day", userId, retailerId],
     enabled: !!userId,
     queryFn: async () => {
@@ -174,6 +174,20 @@ function BaPage() {
       const coords = { lat: pos.coords.latitude, lng: pos.coords.longitude };
       const attData = { ...coords, ...(label ? { location_label: label } : {}) };
       if (kind === "in") {
+        const { data: existing, error: exErr } = await supabase
+          .from("attendance")
+          .select("id, punch_in, punch_out")
+          .eq("user_id", userId!)
+          .eq("work_date", today())
+          .maybeSingle();
+        if (exErr) throw exErr;
+        if (existing?.punch_out) {
+          throw new Error("Today's attendance is already closed.");
+        }
+        if (existing?.punch_in) {
+          await supabase.from("location_pings").insert({ user_id: userId!, work_date: today(), ...coords });
+          return { alreadyIn: true as const };
+        }
         const { error } = await supabase.from("attendance").upsert(
           { user_id: userId!, work_date: today(), punch_in: new Date().toISOString(), ...attData },
           { onConflict: "user_id,work_date" },
@@ -188,9 +202,16 @@ function BaPage() {
         if (error) throw error;
       }
       await supabase.from("location_pings").insert({ user_id: userId!, work_date: today(), ...coords });
+      return { alreadyIn: false as const };
     },
-    onSuccess: (_d, args) => {
-      toast.success(args.kind === "in" ? "Checked in at store" : "Checked out — have a good day!");
+    onSuccess: (res, args) => {
+      toast.success(
+        res?.alreadyIn
+          ? "Already checked in today — original in-time preserved"
+          : args.kind === "in"
+            ? "Checked in at store"
+            : "Checked out — have a good day!",
+      );
       setShowNilDialog(false);
       setNilReason("");
       qc.invalidateQueries({ queryKey: ["ba-day"] });
@@ -326,14 +347,16 @@ function BaPage() {
           <Button
             variant="secondary"
             className="flex-1"
-            disabled={attend.isPending || !!data?.attendance?.punch_out}
+            disabled={dayLoading || attend.isPending || !!data?.attendance?.punch_out}
             onClick={handleCheckOut}
           >
-            {data?.attendance?.punch_out
-              ? "Day closed"
-              : checkedIn
-                ? "Check Out (GPS)"
-                : "Check In at Store (GPS)"}
+            {dayLoading
+              ? "Loading attendance…"
+              : data?.attendance?.punch_out
+                ? "Day closed"
+                : checkedIn
+                  ? "Check Out (GPS)"
+                  : "Check In at Store (GPS)"}
           </Button>
         </div>
         {checkedIn && sales.length === 0 ? (
