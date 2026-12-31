@@ -276,7 +276,11 @@ function ManagerDashboard() {
         if (c.depot_id) depotIds.add(c.depot_id);
       });
       allProfiles.forEach((p) => {
-        if (p.depot_id && (downline.has(p.id) || teamEmployeeIds.has(p.id))) depotIds.add(p.depot_id);
+        const inScope =
+          downline.has(p.id) ||
+          teamEmployeeIds.has(p.id) ||
+          (!!p.reports_to && downline.has(p.reports_to));
+        if (p.depot_id && inScope) depotIds.add(p.depot_id);
       });
       const depots = (dep.data ?? []).filter((d) => depotIds.has(d.id));
 
